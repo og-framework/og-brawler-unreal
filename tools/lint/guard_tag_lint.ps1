@@ -134,8 +134,8 @@ param(
         'Plugins/OGSimulation/Source/OGSimulationJoltUnreal/docs',
         'Plugins/OGSimulation/Source/OGNet/og-net/OGNet/docs',
         'Plugins/OGSimulation/Source/OGNetUnreal/docs',
-        'Plugins/OGSimulation/Source/OGSimulationNet/og-sim-net/OGSimNet/docs',
-        'Plugins/OGSimulation/Source/OGSimulationSession/og-sim-session/OGSimSession/docs'
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-net/OGSimNet/docs',
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-session/OGSimSession/docs'
     ),
     [string[]]$SourceExtensions = @('.h', '.cpp', '.hpp', '.inl'),
     [ValidateSet('None', 'UnresolvedTag', 'Orphan', 'Duplicate', 'RetiredReuse',

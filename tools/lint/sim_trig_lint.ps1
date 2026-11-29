@@ -40,8 +40,8 @@ param(
         'Plugins/OGSimulation/Source/OGSimulation/og-simulation/OGSimulation',
         'Plugins/OGSimulation/Source/OGSimulation/og-simulation/og-tickdriver/OGTickDriver',
         'Plugins/OGSimulation/Source/OGSimulationJolt/og-simulation-jolt/OGSimulationJolt',
-        'Plugins/OGSimulation/Source/OGSimulationNet/og-sim-net',
-        'Plugins/OGSimulation/Source/OGSimulationSession/og-sim-session',
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-net',
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-session',
         'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler'
     ),
     [string[]]$Allow = @(

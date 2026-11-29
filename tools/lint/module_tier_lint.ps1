@@ -5,15 +5,16 @@
 param(
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path,
     [string]$TablePath = (Join-Path $PSScriptRoot 'module_tiers.psd1'),
-    [ValidateSet('None', 'A1', 'A2', 'A3', 'A4', 'R1', 'R2')]
+    [ValidateSet('None', 'A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2')]
     [string]$Poison = 'None',
     [string[]]$FixturesPath = @(Join-Path $PSScriptRoot 'tests' 'fixtures' 'module_tier' 'clean.tree.txt'),
     [string]$ExpandTo = '',
+    [string[]]$AllowAbsent = @(),
     [switch]$ListFiles
 )
 
 $ErrorActionPreference = 'Stop'
-$Arms = @('A1', 'A2', 'A3', 'A4', 'R1', 'R2')
+$Arms = @('A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2')
 $TopKeys = @('SourceParents', 'ExcludeSegments', 'Extensions', 'EngineHeaders', 'Nodes', 'Unlinted', 'Passengers', 'Watch', 'ReachClasses')
 $NodeKeys = @('Tier', 'EngineFree', 'Group', 'Roots', 'Names', 'ExceptNames', 'ModuleBoilerplate', 'MayNotInclude')
 
@@ -249,8 +250,19 @@ function Get-Model {
     }
 }
 
-function Invoke-Checks {
+function Get-AbsentNodes {
     param($Model, $Table)
+    $absent = @()
+    foreach ($n in ($Table.Nodes.Values | Sort-Object Tier, Name)) {
+        $mine = @($Model.Records | Where-Object { $_.Node -eq $n.Name })
+        $lib = @($mine | Where-Object { $n.Boilerplate -notcontains $_.Base })
+        if ($lib.Count -eq 0) { $absent += [pscustomobject]@{ Node = $n; Boilerplate = @($mine | ForEach-Object Base | Sort-Object) } }
+    }
+    return $absent
+}
+
+function Invoke-Checks {
+    param($Model, $Table, [string[]]$Allowed = @())
     $byFull = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     $suffix = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($r in $Model.Records) {
@@ -263,7 +275,7 @@ function Invoke-Checks {
         }
     }
     $engineRx = @($Table.EngineHeaders | ForEach-Object { ConvertTo-GlobRegex $_ })
-    $res = [ordered]@{ A1 = @(); A2 = @(); A3 = @(); A4 = @(); R1 = @(); R2 = @() }
+    $res = [ordered]@{ A1 = @(); A2 = @(); A3 = @(); A4 = @(); A5 = @(); R1 = @(); R2 = @() }
     $ambiguous = @()
     $users = @{}; $ownIncluders = @{}
     $watchHits = @{}; foreach ($w in $Table.Watch) { $watchHits["$($w.From)>$($w.To)"] = [Collections.Generic.SortedSet[string]]::new() }
@@ -335,6 +347,12 @@ function Invoke-Checks {
         $shown = ($miss | Select-Object -First 3) -join ', '
         $more = if ($miss.Count -gt 3) { ", ... ($($miss.Count) files)" } else { '' }
         $res.A3 += "${p}: [ModuleTier.A3] source root no node and no Unlinted entry covers: $shown$more"
+    }
+
+    foreach ($x in (Get-AbsentNodes $Model $Table)) {
+        if ($Allowed -contains $x.Node.Name) { continue }
+        $found = if ($x.Boilerplate.Count -gt 0) { "only its ModuleBoilerplate ($($x.Boilerplate -join ', '))" } else { 'no file' }
+        $res.A5 += "[ModuleTier.A5] $($x.Node.Name) is declared and absent: its roots ($(@($x.Node.Roots | ForEach-Object Glob) -join ', ')) resolve to $found"
     }
 
     $orphans = [Collections.Generic.HashSet[string]]::new()
@@ -421,7 +439,8 @@ function Write-Report {
     }
     Write-Output "  unlinted files: $($Model.UnlintedFiles.Count); source roots checked: $($Model.ParentDirs.Count)"
     $titles = [ordered]@{ A1 = 'A1 upward include (gate)'; A2 = 'A2 engine header in an engine-free node (gate)'
-        A3 = 'A3 source root no node covers (gate)'; A4 = 'A4 include of a node MayNotInclude names (gate)'; R1 = 'R1 orphan headers (report)'; R2 = 'R2 private-member reach (report)' }
+        A3 = 'A3 source root no node covers (gate)'; A4 = 'A4 include of a node MayNotInclude names (gate)'
+        A5 = 'A5 declared node absent (gate)'; R1 = 'R1 orphan headers (report)'; R2 = 'R2 private-member reach (report)' }
     foreach ($a in $Arms) {
         $extra = if ($a -eq 'R1') { " ($(@($Result.Passengers).Count) passenger(s))" } else { '' }
         Write-Output ("  {0}: {1}{2}" -f $titles[$a], $Result.Arms[$a].Count, $extra)
@@ -475,6 +494,8 @@ function Get-Counts {
 }
 
 $table = Read-Table $TablePath
+$AllowAbsent = @($AllowAbsent | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($x in $AllowAbsent) { if (-not $table.Nodes.Contains($x)) { Exit-Usage "AllowAbsent names '$x', which is not a node" } }
 
 if ($ExpandTo) {
     Expand-Fixtures $FixturesPath $ExpandTo
@@ -486,7 +507,8 @@ if ($Poison -ne 'None') {
     try {
         Expand-Fixtures $FixturesPath $tmp
         $model = Get-Model $tmp $table
-        $clean = Invoke-Checks $model $table
+        $allowed = @($AllowAbsent) + @(Get-AbsentNodes $model $table | ForEach-Object { $_.Node.Name })
+        $clean = Invoke-Checks $model $table $allowed
         $cc = Get-Counts $clean
         $dirty = @($Arms | Where-Object { $cc[$_] -gt 0 })
         if ($dirty.Count -gt 0) {
@@ -533,6 +555,14 @@ if ($Poison -ne 'None') {
                 Add-Content -LiteralPath (Join-Path $tmp $from.Rel) -Value "#include `"$($victim.IncludePath)`""
                 $desc = "$($from.Rel) ($($from.Node)) now includes $($victim.IncludePath) ($($victim.Node), which it may not include)"
             }
+            'A5' {
+                $byTier = @{ Expression = 'Tier'; Descending = $true }
+                $node = @($table.Nodes.Values | Where-Object { $allowed -notcontains $_.Name } | Sort-Object $byTier, Name)[0]
+                if (-not $node) { Exit-Usage 'POISON A5: the fixture has no present node' }
+                $gone = @($recs | Where-Object { $_.Node -eq $node.Name -and $node.Boilerplate -notcontains $_.Base })
+                foreach ($f in $gone) { Remove-Item -LiteralPath (Join-Path $tmp $f.Rel) -Force }
+                $desc = "removed the $($gone.Count) file(s) of $($node.Name) (tier $($node.Tier)) other than its ModuleBoilerplate"
+            }
             'R1' {
                 $x = ($recs | Sort-Object Tier, Rel)[0]
                 $y = @($recs | Where-Object { $_.Group -ne $x.Group -and $_.Tier -ge $x.Tier } | Sort-Object @{ Expression = 'Tier'; Descending = $true }, Rel)[0]
@@ -553,7 +583,7 @@ if ($Poison -ne 'None') {
             }
         }
         $model = Get-Model $tmp $table
-        $result = Invoke-Checks $model $table
+        $result = Invoke-Checks $model $table $allowed
         Write-Report $model $table $result "POISON [$Poison] on a temporary copy of $($FixturesPath -join ' + ')"
         Write-Output "  POISON [$Poison]: $desc"
         $pc = Get-Counts $result
@@ -585,13 +615,13 @@ if ($ListFiles) {
     exit 0
 }
 
-$result = Invoke-Checks $model $table
+$result = Invoke-Checks $model $table $AllowAbsent
 Write-Report $model $table $result 'the tree'
 $c = Get-Counts $result
-$gate = $c.A1 + $c.A2 + $c.A3 + $c.A4
+$gate = $c.A1 + $c.A2 + $c.A3 + $c.A4 + $c.A5
 if ($gate -gt 0) {
-    Write-Output "  RESULT: FAIL - A1 $($c.A1), A2 $($c.A2), A3 $($c.A3), A4 $($c.A4) (R1 $($c.R1), R2 $($c.R2) reported)"
+    Write-Output "  RESULT: FAIL - A1 $($c.A1), A2 $($c.A2), A3 $($c.A3), A4 $($c.A4), A5 $($c.A5) (R1 $($c.R1), R2 $($c.R2) reported)"
     exit 1
 }
-Write-Output "  RESULT: CLEAN - A1, A2, A3, A4 at zero (R1 $($c.R1), R2 $($c.R2) reported)"
+Write-Output "  RESULT: CLEAN - A1, A2, A3, A4, A5 at zero (R1 $($c.R1), R2 $($c.R2) reported)"
 exit 0
