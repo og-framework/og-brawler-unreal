@@ -35,8 +35,11 @@ struct FInputActionValue;
 // one by one while the game thread could be writing them (the "benign race" the caches carried:
 // a step batch that outlives its frame overlaps the next frame's input events).
 //
-// The four derived reads below are the component's former accessor bodies, unchanged, run on
-// the sample's copies instead of the live members. The component's own accessors (game thread
+// The four derived reads below run on the sample's copies instead of the live members. Since
+// og-brawler-swapped-aim-hold task 1 the two direction builds are og-brawler's engine-free
+// dInput::stickRouting::aimDirection and moveDirectionWorld (StickRouting.h), and lastAim is the
+// aim the previous staged sample built (og-brawler DAttackMachineSimulationRuntimeTweakables-rationale.md
+// §12). The component's own accessors (game thread
 // only: the character's Tick, the HUD, the simulatable component) run the same code on a live
 // sample built from the members at the call, so the render echo and the sim path still share
 // one continuous read (simulatableBrawler::readContinuousInputFields over either source).
@@ -56,6 +59,7 @@ struct BrawlerInputSample
 	bool blockLook   = false;
 	bool holdGuard   = false;
 	bool lastMoveInputWasGamepad = false;
+	std::optional<glm::vec3> lastAim;
 #if OG_LATENCY_BUDGET_DIAGNOSTICS
 	// DIAGNOSTIC ONLY: the wall time (FPlatformTime::Seconds) of the updateGameThreadCache call
 	// that staged this sample, 0 before the first. The latency-budget probe's hop H1 start: it
@@ -67,9 +71,6 @@ struct BrawlerInputSample
 	glm::vec2 getAimStick() const;
 	glm::vec3 buildAimDirection() const;
 	glm::vec3 buildMoveDirectionWorld() const;
-
-private:
-	glm::vec3 buildMoveDirectionWorldFor(const glm::vec3& referenceForward) const;
 };
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
@@ -135,7 +136,7 @@ public:
 	// Direction-build helpers — GAME THREAD ONLY since og-input-latency P5-15: they read the live
 	// members (through liveSample()). The step reads the same arithmetic on the published sample.
 	// buildAimDirection is always unit length. buildMoveDirectionWorld is zero below the move
-	// deadzone, otherwise unit length (getInputDirectionInCameraSpace normalizes).
+	// deadzone, otherwise unit length (dInput::stickRouting::cameraRelativeDirection normalizes).
 	glm::vec3 buildAimDirection() const;
 	glm::vec3 buildMoveDirectionWorld() const;
 	static glm::vec3 getInputDirectionInCameraSpace(const glm::vec3& camForward, const glm::vec3& inputDirection);
@@ -221,11 +222,13 @@ public:
 	// which raw source feeds which logical stick per scheme is decided
 	// there and nowhere else. All three raw members are stored in the same "stick-up = -Y"
 	// convention (see the handlers), so routing needs no sign flips. All consumers
-	// (buildMoveDirectionWorld, buildAimDirection, buildPlayerInput, the character's camera
-	// and OGBrawlerSimulatableComponent) must go through these accessors so the routing is
-	// observed uniformly. [og-input-latency P5-15] The bodies are BrawlerInputSample's: these
-	// two run them on a live sample (game thread), and buildPlayerInput and the sample's own
-	// direction builders run them on the sample's copies of the three raw members.
+	// (buildPlayerInput, the character's camera and OGBrawlerSimulatableComponent) must go
+	// through these accessors so the routing is observed uniformly; buildAimDirection and
+	// buildMoveDirectionWorld call routeSticks with the same globals inside
+	// dInput::stickRouting::aimDirection / moveDirectionWorld (og-brawler-swapped-aim-hold task 1).
+	// [og-input-latency P5-15] The bodies are BrawlerInputSample's: these two run them on a live
+	// sample (game thread), and buildPlayerInput runs them on the sample's copies of the three
+	// raw members.
 	glm::vec2 getMoveStick() const;
 	glm::vec2 getAimStick() const;
 	// Returns the mouse look values summed since the last call and resets the sum (drained once per character Tick).
@@ -325,6 +328,9 @@ private:
 	// Where the cursor was when the gamepad took over (dInput::stickRouting::CursorLatch). Empty
 	// until the first cursor sample. Game thread only.
 	std::optional<glm::vec2> m_cursorLatchAnchor;
+	// The aim the latest staged sample built; the next sample's lastAim (og-brawler-swapped-aim-hold
+	// task 1). Empty until the first sample with an input component. Game thread only.
+	std::optional<glm::vec3> m_lastAim;
 
 	UEnhancedInputComponent* m_inputComponent = nullptr;
 

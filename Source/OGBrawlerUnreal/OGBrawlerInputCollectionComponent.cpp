@@ -133,6 +133,8 @@ void UOGBrawlerInputCollectionComponent::updateGameThreadCache()
 	// of refreshGameThreadCaches' returns was taken (a missing controller or look mode still wrote
 	// a zero aim). sampledSeconds keeps the stamp noteInputSampled took above.
 	writeSampleFields(m_stagedSample);
+	if (m_stagedSample.hasInputComponent)
+		m_lastAim = m_stagedSample.buildAimDirection();
 }
 
 void UOGBrawlerInputCollectionComponent::publishSample()
@@ -157,6 +159,7 @@ void UOGBrawlerInputCollectionComponent::writeSampleFields(BrawlerInputSample& s
 	sample.blockLook               = m_blockLook;
 	sample.holdGuard               = m_holdGuard;
 	sample.lastMoveInputWasGamepad = m_lastMoveInputWasGamepad;
+	sample.lastAim                 = m_lastAim;
 }
 
 void UOGBrawlerInputCollectionComponent::refreshGameThreadCaches(AOGBrawlerUECharacter& characterRef)
@@ -249,6 +252,32 @@ namespace
 			dAttackMachineSimulation::g_backStopMaxMagnitude.load());
 	}
 
+	dInput::stickRouting::RoutingSettings loadRoutingSettings()
+	{
+		return dInput::stickRouting::RoutingSettings{
+			dAttackMachineSimulation::g_movementScheme.load(),
+			dAttackMachineSimulation::g_swapMoveAndAimSticks.load(),
+			dAttackMachineSimulation::g_gamepadMoveStickFeedsAim.load(),
+			dAttackMachineSimulation::g_moveStickDeadzone.load(),
+			dAttackMachineSimulation::g_aimStickDeadzone.load(),
+			dAttackMachineSimulation::g_backStopMaxMagnitude.load() };
+	}
+
+	dInput::stickRouting::DirectionSources directionSourcesOf(const BrawlerInputSample& sample)
+	{
+		return dInput::stickRouting::DirectionSources{
+			dInput::stickRouting::StickSources{ sample.moveKeys, sample.leftStick, sample.rightStick },
+			sample.camForward,
+			sample.mouseAim,
+			sample.blockLook,
+			sample.lastMoveInputWasGamepad,
+			sample.lastAim };
+	}
+
+	static_assert(dInput::stickRouting::kMinMoveReferenceLength == KINDA_SMALL_NUMBER,
+		"stickRouting::kMinMoveReferenceLength replaced KINDA_SMALL_NUMBER in buildAimDirection's MoveRelativeAim "
+		"reference test (og-brawler-swapped-aim-hold task 1); the two must stay equal.");
+
 	// Development-only check (compiled out of Shipping): every buildAimDirection branch must
 	// return a unit vector.
 	glm::vec3 checkUnitAim(const glm::vec3& aim)
@@ -285,9 +314,11 @@ glm::vec3 UOGBrawlerInputCollectionComponent::buildMoveDirectionWorld() const
 	return liveSample().buildMoveDirectionWorld();
 }
 
-// The bodies below were the component's getMoveStick / getAimStick / buildAimDirection /
-// buildMoveDirectionWorld(For) until og-input-latency P5-15, unchanged but for the member names:
-// m_moveKeys -> moveKeys, m_camForwardCache -> camForward, m_mouseAimCache -> mouseAim, and so on.
+// getMoveStick / getAimStick: the component's bodies until og-input-latency P5-15, unchanged but for
+// the member names (m_moveKeys -> moveKeys, ...). buildAimDirection / buildMoveDirectionWorld: since
+// og-brawler-swapped-aim-hold task 1, og-brawler's engine-free dInput::stickRouting::aimDirection and
+// moveDirectionWorld on the sample's copies and the loaded globals (og-brawler
+// DAttackMachineSimulationRuntimeTweakables-rationale.md §12).
 glm::vec2 BrawlerInputSample::getMoveStick() const
 {
 	return routeRawSticks(moveKeys, leftStick, rightStick).move;
@@ -300,83 +331,12 @@ glm::vec2 BrawlerInputSample::getAimStick() const
 
 glm::vec3 BrawlerInputSample::buildAimDirection() const
 {
-	// AimRelative + BlockLook: the aim is the flattened camera forward, ahead of every stick and
-	// mouse branch (og-attackstatetransition-cleanup task 11; og-brawler
-	// DAttackMachineSimulationRuntimeTweakables-rationale.md §9).
-	if (const std::optional<glm::vec3> lookAim = dInput::stickRouting::cameraLookAim(
-			dAttackMachineSimulation::g_movementScheme.load(), blockLook, camForward))
-		return checkUnitAim(*lookAim);
-
-	const float aimDeadzone = dAttackMachineSimulation::g_aimStickDeadzone.load();
-	const glm::vec3 aimStick3 = simFrame::fromForwardRight(getAimStick(), 0.f);
-	if (glm::length(aimStick3) > aimDeadzone)
-	{
-		// MoveRelativeAim: aim stick rotates around the current move direction (so
-		// aim-stick-up means aim direction equals move direction). When no movement is
-		// happening, fall back to camera-forward as the reference so aim is still usable
-		// — that matches CameraRelative/AimRelative aim-stick behavior when idle.
-		glm::vec3 aimReference = camForward;
-		if (dAttackMachineSimulation::g_movementScheme == dAttackMachineSimulation::MovementScheme::MoveRelativeAim)
-		{
-			const glm::vec3 moveDir = buildMoveDirectionWorld();
-			if (glm::length(moveDir) > KINDA_SMALL_NUMBER)
-				aimReference = moveDir;
-		}
-		return checkUnitAim(UOGBrawlerInputCollectionComponent::getInputDirectionInCameraSpace(aimReference, aimStick3));
-	}
-
-	// Gamepad-only fallback: aim stick below deadzone AND move stick above its deadzone
-	// AND the most recent stick/move input came from the gamepad (not WASD) AND the
-	// feature is enabled. Derives aim from the move stick (camera-relative rotation).
-	// Paired with the matching fallback in buildMoveDirectionWorld so aim and move
-	// resolve to the same camera-relative move-stick direction. Skipped for WASD-driven
-	// moves so mouse+kbd players keep their mouse aim while moving.
-	const float moveDeadzone = dAttackMachineSimulation::g_moveStickDeadzone.load();
-	const glm::vec3 moveStick3 = simFrame::fromForwardRight(getMoveStick(), 0.f);
-	if (dAttackMachineSimulation::g_gamepadMoveStickFeedsAim.load()
-		&& lastMoveInputWasGamepad
-		&& glm::length(moveStick3) > moveDeadzone)
-		return checkUnitAim(UOGBrawlerInputCollectionComponent::getInputDirectionInCameraSpace(camForward, moveStick3));
-
-	// Fall back to mouse aim if present, else camera forward.
-	if (glm::length(mouseAim) > 0.2f)
-		return checkUnitAim(glm::normalize(mouseAim));
-	const glm::vec3 cf = simFrame::flatten(camForward);
-	return checkUnitAim(glm::normalize(cf));
-}
-
-glm::vec3 BrawlerInputSample::buildMoveDirectionWorldFor(const glm::vec3& referenceForward) const
-{
-	return UOGBrawlerInputCollectionComponent::getInputDirectionInCameraSpace(referenceForward, simFrame::fromForwardRight(getMoveStick(), 0.f));
+	return checkUnitAim(dInput::stickRouting::aimDirection(directionSourcesOf(*this), loadRoutingSettings()));
 }
 
 glm::vec3 BrawlerInputSample::buildMoveDirectionWorld() const
 {
-	// Below the move-stick deadzone there is no meaningful direction — return zero so
-	// callers (sim PlayerInput, CMC Move) do not normalize a near-zero vector into NaN.
-	// Sim consumers already handle a zero moveDirectionWorld via the existing
-	// length-of-moveDirection safety check in integrate3.
-	const float moveDeadzone = dAttackMachineSimulation::g_moveStickDeadzone.load();
-	if (glm::length(getMoveStick()) < moveDeadzone)
-		return glm::vec3(0.f, 0.f, 0.f);
-
-	if (dAttackMachineSimulation::isAimRelativeFamily(dAttackMachineSimulation::g_movementScheme.load()))
-	{
-		// Rotate around aim except in the gamepad-fallback case where aim was derived
-		// from the move stick (aim stick below deadzone, last input was gamepad). In that
-		// one case rotating around it would be a self-reference, so fall through to
-		// camera-relative — matching buildAimDirection's gamepad fallback so the move
-		// direction lines up with the (move-stick-derived) aim direction.
-		const float aimDeadzone = dAttackMachineSimulation::g_aimStickDeadzone.load();
-		const bool aimStickActive = glm::length(getAimStick()) > aimDeadzone;
-		const bool gamepadAimFallback =
-			dAttackMachineSimulation::g_gamepadMoveStickFeedsAim.load()
-			&& !aimStickActive
-			&& lastMoveInputWasGamepad;
-		if (!gamepadAimFallback)
-			return buildMoveDirectionWorldFor(buildAimDirection());
-	}
-	return buildMoveDirectionWorldFor(camForward);
+	return dInput::stickRouting::moveDirectionWorld(directionSourcesOf(*this), loadRoutingSettings());
 }
 
 glm::vec3 UOGBrawlerInputCollectionComponent::getInputDirectionInCameraSpace(const glm::vec3& camForward, const glm::vec3& inputDirection)
