@@ -332,8 +332,8 @@ With no arguments it lints **every docs tier** against `Plugins`, `Source`,
 | `Plugins/OGSimulation/…/OGSimulationJoltUnreal/docs` | MPL-2.0 | the `og-simulation-ue` plugin submodule |
 | `Plugins/OGSimulation/…/og-net/OGNet/docs` | MPL-2.0 | the `og-net` submodule |
 | `Plugins/OGSimulation/…/OGNetUnreal/docs` | MPL-2.0 | the `og-simulation-ue` plugin submodule |
-| `Plugins/OGSimulation/…/og-sim-net/OGSimNet/docs` | MPL-2.0 | the `og-simulation-ue` plugin submodule (og-sim-net is a plain folder in it) |
-| `Plugins/OGSimulation/…/og-sim-session/OGSimSession/docs` | MPL-2.0 | the `og-simulation-ue` plugin submodule (og-sim-session is a plain folder in it) |
+| `Plugins/OGSimulation/…/og-sim-net/OGSimNet/docs` | MPL-2.0 | the `og-sim-session` submodule (og-sim-net is a folder in it) |
+| `Plugins/OGSimulation/…/og-sim-session/OGSimSession/docs` | MPL-2.0 | the `og-sim-session` submodule (og-sim-session is a folder in it) |
 
 Decision **D9** (2026-08-23) ruled the second tier in: `OGBrawlerUnreal`
 documentation cannot live in the MPL-2.0 tier, because that tier ships with a
@@ -597,7 +597,7 @@ classes whose private members other classes name.
 
 ```pwsh
 pwsh -NoProfile -File tools/lint/module_tier_lint.ps1
-pwsh -NoProfile -File tools/lint/module_tier_lint.ps1 -RepoRoot Plugins/OGSimulation
+pwsh -NoProfile -File tools/lint/module_tier_lint.ps1 -RepoRoot Plugins/OGSimulation -AllowAbsent OGBrawler,DVolume,ProceduralMountainSide,OGBrawlerUnreal
 pwsh -NoProfile -Command "Invoke-Pester tools/lint/tests/module_tier_lint.Tests.ps1 -Output Detailed"
 ```
 
@@ -607,8 +607,8 @@ A run over the game takes about 5 s. Reviewers run it with the other lints.
 
 The table is keyed by **library**, not by path, so the same file works from the game, from the plugin repository
 alone, from a CMake runner tree or from a Godot tree. Every root is a **glob resolved under `-RepoRoot`**: `**` is any
-number of directory segments, `*` and `?` stay inside one segment, matching ignores case. A node absent under a root is
-reported `absent`, not an error.
+number of directory segments, `*` and `?` stay inside one segment, matching ignores case. A node with no file under its
+roots is reported `absent`, and arm A5 fails the run on it unless `-AllowAbsent` names it (below).
 
 | Node | Tier | Engine-free | Roots |
 |---|---|---|---|
@@ -678,6 +678,7 @@ prints an `[ModuleTier.Ambiguous]` line and counts against each. An include that
 | **A2** | gate | a file of an engine-free node includes an `EngineHeaders` match (its `ModuleBoilerplate` aside) |
 | **A3** | gate | a code file under a `SourceParents` child belongs to no node and no `Unlinted` root (one finding per source root) |
 | **A4** | gate | a file includes a header of a node its `MayNotInclude` names (an include A1 already reports is not reported again) |
+| **A5** | gate | a node of the table has no file under its roots other than its `ModuleBoilerplate`, and `-AllowAbsent` does not name it (one finding per node) |
 | **R1** | report | an **orphan header**: files of other groups include it, and no file of its own group does, other than its own `.cpp` and other orphans |
 | **R2** | report | `x.m_member` or `x->m_member` where `x` is declared in the same file as a reference or pointer to a `ReachClasses` class (or one of its aliases), outside the class's own file |
 
@@ -689,13 +690,20 @@ R1 also prints two lists:
 - **Watch** (`[ModuleTier.R1.Watch]`): every file of `From` that includes a header of `To`
   (`OGSimSession -> OGSimNet`), or `none`, or `absent`.
 
-Exit **0** = A1, A2, A3 and A4 at zero (R1 and R2 may report). **1** = a gate arm fired. **2** = misconfiguration: the
-table, the repository root, or a fixture.
+A5 exists because a root glob that no longer matches is otherwise silent: when og-sim-net moved into the og-sim-session
+submodule (og-brawler-bevy task 63), a root written for the old place left `OGSimNet` reported `present, 1 files`, its
+module `.cpp` alone. A5 does not count `ModuleBoilerplate`, so it names the node. A tree that holds only some libraries on
+purpose (a fixture, a Godot or CMake tree) passes `-AllowAbsent <node>,<node>` for the nodes it lacks; a name that is not a
+node exits 2.
+
+Exit **0** = A1, A2, A3, A4 and A5 at zero (R1 and R2 may report). **1** = a gate arm fired. **2** = misconfiguration: the
+table, the repository root, `-AllowAbsent`, or a fixture.
 
 ## `-Poison`, the fixtures and `-ListFiles`
 
-`-Poison A1|A2|A3|A4|R1|R2` expands the fixtures into a temporary folder, checks that every arm is at zero there, plants
-one violation of that arm, and runs again. It exits **1** when that arm fired and every other arm stayed at zero
+`-Poison A1|A2|A3|A4|A5|R1|R2` expands the fixtures into a temporary folder, checks that every arm is at zero there, plants
+one violation of that arm, and runs again. The nodes the fixtures lack before planting count as allowed absent; A5's plant
+removes the files of the highest-tier node present, other than its `ModuleBoilerplate`. It exits **1** when that arm fired and every other arm stayed at zero
 (`POISON ARM FIRED`), and **2** when the arm did not fire, another arm moved too, or the fixture was not clean before
 planting. The temporary folder is removed on every exit.
 
@@ -703,7 +711,10 @@ The fixtures are text bundles, `tests/fixtures/module_tier/*.tree.txt`: a line `
 lines after it are its content. They are bundles and not `.h` files because `doc_anchor_lint.ps1` resolves documents
 against `tools/`: a fixture header named like a real one would keep a stale claim about the real one green.
 `-FixturesPath a,b -ExpandTo <dir>` writes them out, later bundles replacing earlier files; `clean.tree.txt` is the
-clean tree and each other bundle is one change to it.
+clean tree and each other bundle is one change to it, except two: `absent_node.tree.txt` is the clean tree in the
+og-sim-session layout with the submodule not checked out (no og-sim-net or og-sim-session file, their module `.cpp` files
+kept), and `new_layout.tree.txt` checks it out (the same files as the clean tree's, under
+`Plugins/OGSimulation/Source/og-sim-session/`).
 
 `-ListFiles` prints `node<TAB>path` for every classified file, then the unlinted and uncovered ones.
 
@@ -722,7 +733,9 @@ clean tree and each other bundle is one change to it.
 ## Tests
 
 `tests/module_tier_lint.Tests.ps1` (Pester 5): the clean fixture is silent on every arm; each arm fires on its own
-bundle and leaves the other five at zero; the two upward include lines og-session-runtime task 18 removed from
+bundle and leaves the other six at zero; the og-sim-session layout is clean with the clean tree's node counts, A5 fires
+once per node on the absent-node bundle, a root written for the old place fires A5 and A3 there, and `-AllowAbsent`
+lets a node be absent and refuses a name that is not a node; the two upward include lines og-session-runtime task 18 removed from
 `ClockDilationController.h` make A1 fire twice, and the og-sim-net line it removed makes A4 fire; an upward include
 whose target the includer's `MayNotInclude` also names is A1 only; passengers follow og-sim headers (a header the game
 reaches through another one is not a passenger, a header only a passenger includes is one); `-Poison` fires each

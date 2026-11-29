@@ -1,0 +1,19 @@
+SPDX-License-Identifier: MPL-2.0
+tools/lint/README.md "Module tier lint"
+>>> Plugins/OGSimulation/Source/og-sim-session/og-sim-net/OGSimNet/SimNetIdle.h
+#pragma once
+#include "OGSimulation/TickDriverGameTypes.h"
+#include "OGNet/NetTypes.h"
+>>> Plugins/OGSimulation/Source/og-sim-session/og-sim-net/OGSimNet/SimNetClient.h
+#pragma once
+#include "OGSimNet/SimNetIdle.h"
+>>> Plugins/OGSimulation/Source/og-sim-session/og-sim-net/OGSimNet/SimNetHost.h
+#pragma once
+#include "OGSimNet/SimNetClient.h"
+>>> Plugins/OGSimulation/Source/og-sim-session/og-sim-net/tests/SimNetIdleTest.cpp
+#include "OGTickDriver/TickDriverConcepts.h"
+#include "OGSimNet/SimNetIdle.h"
+>>> Plugins/OGSimulation/Source/og-sim-session/og-sim-session/OGSimSession/SessionTypes.h
+#pragma once
+#include "OGSimNet/SimNetIdle.h"
+#include "OGTickDriver/TickDriverConcepts.h"

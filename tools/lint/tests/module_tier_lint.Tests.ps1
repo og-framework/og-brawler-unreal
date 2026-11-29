@@ -14,7 +14,7 @@ BeforeAll {
         $out = & $script:Pwsh -NoProfile -Command "& '$script:Lint' $ArgText; exit `$LASTEXITCODE" 2>&1
         $text = ($out -join "`n")
         $counts = @{}
-        foreach ($m in [regex]::Matches($text, '(?m)^  (A1|A2|A3|A4|R1|R2) [^:\n]+: (\d+)')) { $counts[$m.Groups[1].Value] = [int]$m.Groups[2].Value }
+        foreach ($m in [regex]::Matches($text, '(?m)^  (A1|A2|A3|A4|A5|R1|R2) [^:\n]+: (\d+)')) { $counts[$m.Groups[1].Value] = [int]$m.Groups[2].Value }
         return [pscustomobject]@{ Exit = $LASTEXITCODE; Text = $text; Counts = $counts }
     }
 
@@ -31,10 +31,15 @@ BeforeAll {
         return $dir
     }
 
+    # The nodes each fixture family lacks on purpose: A5 fails on any other absent node.
+    $script:CleanAbsent = 'DVolume,OGNetUnreal,OGSimulationJolt,OGSimulationJoltUnreal,ProceduralMountainSide'
+    $script:GodotAbsent = 'DVolume,OGBrawler,OGBrawlerUnreal,OGNetUnreal,OGSimulationJolt,OGSimulationJoltUnreal,OGSimulationUnreal,ProceduralMountainSide'
+
     function script:Invoke-OnTree {
-        param([string[]]$Names, [string]$Extra = '')
+        param([string[]]$Names, [string]$Extra = '', [string]$Allow = $script:CleanAbsent)
         $dir = New-Tree $Names
-        return Invoke-Lint "-RepoRoot '$dir' $Extra"
+        $allowArg = if ($Allow) { "-AllowAbsent $Allow" } else { '' }
+        return Invoke-Lint "-RepoRoot '$dir' $allowArg $Extra"
     }
 
     function script:New-TableVariant {
@@ -52,7 +57,7 @@ Describe 'module_tier_lint: the clean fixture' {
 
     It 'exits 0 with every arm at zero' {
         $script:Clean.Exit | Should -Be 0
-        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'R1', 'R2') { $script:Clean.Counts[$a] | Should -Be 0 -Because "$a on the clean fixture" }
+        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2') { $script:Clean.Counts[$a] | Should -Be 0 -Because "$a on the clean fixture" }
         $script:Clean.Text | Should -Match 'RESULT: CLEAN'
     }
 
@@ -93,7 +98,7 @@ Describe 'module_tier_lint: each arm fires on its own fixture and leaves the oth
         $r = Invoke-OnTree @('clean', $Bundle)
         $r.Exit | Should -Be $Exit
         $r.Counts[$Arm] | Should -Be 1
-        foreach ($other in @('A1', 'A2', 'A3', 'A4', 'R1', 'R2') | Where-Object { $_ -ne $Arm }) {
+        foreach ($other in @('A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2') | Where-Object { $_ -ne $Arm }) {
             $r.Counts[$other] | Should -Be 0 -Because "$other must stay at zero on the $Bundle fixture"
         }
         $r.Text | Should -Match $Line
@@ -103,7 +108,7 @@ Describe 'module_tier_lint: each arm fires on its own fixture and leaves the oth
         $r = Invoke-OnTree @('clean', 'task18')
         $r.Exit | Should -Be 1
         $r.Counts['A1'] | Should -Be 2
-        foreach ($other in 'A2', 'A3', 'A4', 'R1', 'R2') { $r.Counts[$other] | Should -Be 0 }
+        foreach ($other in 'A2', 'A3', 'A4', 'A5', 'R1', 'R2') { $r.Counts[$other] | Should -Be 0 }
         $r.Text | Should -Match 'ClockDilationController\.h:4: \[ModuleTier\.A1\] OGSimulation \(tier 0\) includes "OGTickDriver/TickDriverConcepts\.h"'
         $r.Text | Should -Match 'ClockDilationController\.h:5: \[ModuleTier\.A1\] OGSimulation \(tier 0\) includes "OGTickDriver/TickDriverLog\.h"'
     }
@@ -132,7 +137,7 @@ Describe 'module_tier_lint: passengers are computed by reachability through og-s
 
     It 'reports the bundle clean, with three orphan headers and two passengers' {
         $script:Reach.Exit | Should -Be 0
-        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'R2') { $script:Reach.Counts[$a] | Should -Be 0 -Because "$a on the passengers_reach fixture" }
+        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'A5', 'R2') { $script:Reach.Counts[$a] | Should -Be 0 -Because "$a on the passengers_reach fixture" }
         $script:Reach.Counts['R1'] | Should -Be 3
         $script:Reach.Text | Should -Match '\[ModuleTier\.R1\.Passengers\] headers of OGSimulation that only OGSimNet, OGSimSession, OGSimulationUnreal reach: 2'
     }
@@ -150,7 +155,7 @@ Describe 'module_tier_lint: passengers are computed by reachability through og-s
 
 Describe 'module_tier_lint: -Poison plants one violation in a temporary copy of the fixtures' {
     It '-Poison <Arm> fires its arm and only its arm' -ForEach @(
-        @{ Arm = 'A1' }, @{ Arm = 'A2' }, @{ Arm = 'A3' }, @{ Arm = 'A4' }, @{ Arm = 'R1' }, @{ Arm = 'R2' }
+        @{ Arm = 'A1' }, @{ Arm = 'A2' }, @{ Arm = 'A3' }, @{ Arm = 'A4' }, @{ Arm = 'A5' }, @{ Arm = 'R1' }, @{ Arm = 'R2' }
     ) {
         $r = Invoke-Lint "-Poison $Arm"
         $r.Exit | Should -Be 1
@@ -172,18 +177,68 @@ Describe 'module_tier_lint: -Poison plants one violation in a temporary copy of 
 
 Describe 'module_tier_lint: the same table on another layout' {
     It 'resolves a Godot-shaped tree (libraries under thirdparty/, the two folders at the top)' {
-        $r = Invoke-OnTree @('godot')
+        $r = Invoke-OnTree @('godot') -Allow $script:GodotAbsent
         $r.Exit | Should -Be 0
         foreach ($n in 'OGNet', 'OGSimulation', 'OGTickDriver', 'OGSimNet', 'OGSimSession') { $r.Text | Should -Match "(?m)^  $n +tier \d +\S+ +present" }
-        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'R1', 'R2') { $r.Counts[$a] | Should -Be 0 }
+        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2') { $r.Counts[$a] | Should -Be 0 }
         $r.Text | Should -Match '\[ModuleTier\.R1\.Watch\] OGSimSession -> OGSimNet: og-sim-session/OGSimSession/SessionTypes\.h -> OGSimNet/SimNetIdle\.h'
     }
 
     It 'gates an upward include there too' {
-        $r = Invoke-OnTree @('godot', 'godot_a1')
+        $r = Invoke-OnTree @('godot', 'godot_a1') -Allow $script:GodotAbsent
         $r.Exit | Should -Be 1
         $r.Counts['A1'] | Should -Be 1
         $r.Text | Should -Match 'thirdparty/og-simulation/OGSimulation/OGAssert\.h:3: \[ModuleTier\.A1\] OGSimulation \(tier 0\) includes "OGSimSession/SessionTypes\.h" of OGSimSession \(tier 3\)'
+    }
+}
+
+Describe 'module_tier_lint: A5, a declared node absent, and the og-sim-session mount' {
+    BeforeAll {
+        $script:Mounted = Invoke-OnTree @('absent_node', 'new_layout')
+        $script:Unmounted = Invoke-OnTree @('absent_node')
+        $script:CleanRef = Invoke-OnTree @('clean')
+    }
+
+    It 'finds og-sim-net and og-sim-session in the mount: the new layout is clean, with the clean tree''s node counts' {
+        $script:Mounted.Exit | Should -Be 0
+        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'A5', 'R1', 'R2') { $script:Mounted.Counts[$a] | Should -Be 0 -Because "$a on the new layout" }
+        $script:Mounted.Text | Should -Match '(?m)^  OGSimNet +tier 2 +engine-free +present, 4 files$'
+        $script:Mounted.Text | Should -Match '(?m)^  OGSimSession +tier 3 +engine-free +present, 2 files$'
+        $script:CleanRef.Text | Should -Match '(?m)^  OGSimNet +tier 2 +engine-free +present, 4 files$'
+        $types = 'Plugins/OGSimulation/Source/og-sim-session/og-sim-session/OGSimSession/SessionTypes\.h'
+        $script:Mounted.Text | Should -Match "\[ModuleTier\.R1\.Watch\] OGSimSession -> OGSimNet: $types -> OGSimNet/SimNetIdle\.h"
+        $roots = { param($t) [int]([regex]::Match($t, 'source roots checked: (\d+)').Groups[1].Value) }
+        (& $roots $script:Mounted.Text) | Should -Be ((& $roots $script:CleanRef.Text) + 1) -Because 'the mount is one more Plugins/OGSimulation/Source child'
+    }
+
+    It 'fires on the absent-node fixture (the mount not checked out), once per node, and leaves the other arms at zero' {
+        $script:Unmounted.Exit | Should -Be 1
+        $script:Unmounted.Counts['A5'] | Should -Be 2
+        foreach ($a in 'A1', 'A2', 'A3', 'A4', 'R1', 'R2') { $script:Unmounted.Counts[$a] | Should -Be 0 -Because "$a on the absent-node fixture" }
+        $netRoots = '\(\*\*/Source/OGSimulationNet, \*\*/og-sim-net/OGSimNet\)'
+        $script:Unmounted.Text | Should -Match "\[ModuleTier\.A5\] OGSimNet is declared and absent: its roots $netRoots resolve to only"
+        $script:Unmounted.Text | Should -Match 'OGSimNet is declared .* only its ModuleBoilerplate \(OGSimulationNetModule\.cpp\)'
+        $script:Unmounted.Text | Should -Match 'OGSimSession is declared and absent: .* only its ModuleBoilerplate \(OGSimulationSessionModule\.cpp\)'
+        $script:Unmounted.Text | Should -Match 'RESULT: FAIL - A1 0, A2 0, A3 0, A4 0, A5 2'
+    }
+
+    It 'a root written for the old place only does not find og-sim-net in the mount: A5 names it, A3 names the mount' {
+        $t = New-TableVariant "'**/og-sim-net/OGSimNet'" "'**/Source/OGSimulationNet/og-sim-net/OGSimNet'"
+        $r = Invoke-OnTree @('absent_node', 'new_layout') "-TablePath '$t'"
+        $r.Exit | Should -Be 1
+        $r.Counts['A5'] | Should -Be 1
+        $r.Counts['A3'] | Should -Be 1
+        $r.Text | Should -Match '\[ModuleTier\.A5\] OGSimNet is declared and absent'
+        $r.Text | Should -Match 'Plugins/OGSimulation/Source/og-sim-session: \[ModuleTier\.A3\]'
+    }
+
+    It 'a node -AllowAbsent names may be absent; a name that is not a node exits 2' {
+        $r = Invoke-OnTree @('absent_node') -Allow "$($script:CleanAbsent),OGSimNet,OGSimSession"
+        $r.Exit | Should -Be 0
+        $r.Counts['A5'] | Should -Be 0
+        $r = Invoke-OnTree @('clean') -Allow "$($script:CleanAbsent),OGSimNett"
+        $r.Exit | Should -Be 2
+        $r.Text | Should -Match "AllowAbsent names 'OGSimNett', which is not a node"
     }
 }
 

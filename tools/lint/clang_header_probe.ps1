@@ -139,7 +139,7 @@
 .PARAMETER SimNetRoot
     og-sim-net's include root (the directory that holds `OGSimNet/`), relative to
     -RepoRoot or absolute. Default:
-    Plugins/OGSimulation/Source/OGSimulationNet/og-sim-net. '' leaves og-sim-net
+    Plugins/OGSimulation/Source/og-sim-session/og-sim-net. '' leaves og-sim-net
     out: no og-sim-net header is probed by default, and one named in -Headers is
     an exit 2.
 
@@ -151,7 +151,7 @@
 .PARAMETER SessionRoot
     og-sim-session's include root (the directory that holds `OGSimSession/`),
     relative to -RepoRoot or absolute. Default:
-    Plugins/OGSimulation/Source/OGSimulationSession/og-sim-session. '' leaves
+    Plugins/OGSimulation/Source/og-sim-session/og-sim-session. '' leaves
     og-sim-session out, and so does -SimNetRoot '': og-sim-session depends on
     og-sim-net, so an explicit -SessionRoot with -SimNetRoot '' is an exit 2.
 
@@ -204,9 +204,9 @@ param(
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path,
     [string]$SimRoot = 'Plugins/OGSimulation/Source/OGSimulation/og-simulation',
     [string]$TickDriverRoot = 'Plugins/OGSimulation/Source/OGSimulation/og-simulation/og-tickdriver',
-    [string]$SimNetRoot = 'Plugins/OGSimulation/Source/OGSimulationNet/og-sim-net',
+    [string]$SimNetRoot = 'Plugins/OGSimulation/Source/og-sim-session/og-sim-net',
     [string]$NetRoot = 'Plugins/OGSimulation/Source/OGNet/og-net',
-    [string]$SessionRoot = 'Plugins/OGSimulation/Source/OGSimulationSession/og-sim-session',
+    [string]$SessionRoot = 'Plugins/OGSimulation/Source/og-sim-session/og-sim-session',
     [string[]]$Headers = @(),
     [string[]]$Arms = @('clang-cl', 'libc++'),
     [string]$ClangCl = '',

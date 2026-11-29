@@ -35,9 +35,9 @@ public class OGSimulationTests : TestModuleRules
 		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(TestSource, "OGSimulationTests")));
 
 		string PluginSource = Path.Combine(ModuleDirectory, "..", "..", "Plugins", "OGSimulation", "Source");
-		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(PluginSource, "OGSimulationNet", "og-sim-net", "tests")));
+		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(PluginSource, "og-sim-session", "og-sim-net", "tests")));
 		PrivateIncludePaths.Add(Path.Combine(PluginSource, "OGNet", "og-net", "tests"));
-		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(PluginSource, "OGSimulationSession", "og-sim-session", "tests")));
+		ConditionalAddModuleDirectory(new DirectoryReference(Path.Combine(PluginSource, "og-sim-session", "og-sim-session", "tests")));
 		PrivateIncludePaths.Add(Path.Combine(TestSource, "OGSimulationTests"));
 	}
 }
