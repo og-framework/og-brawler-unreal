@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
+// docs/OGBrawlerPlayerController-rationale.md · docs/OGBrawlerPlayerController-guards.md
 
 #include "OGBrawlerPlayerController.h"
 #include "OGBrawlerSimulationManager.h"
@@ -15,19 +16,43 @@
 #include "JoinScreenUImpl.h"
 #include "OGBrawlerJoinSessionSubsystem.h"
 
+// ⛔G-08  docs/OGBrawlerPlayerController-guards.md
+#if !UE_BUILD_SHIPPING
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
+#include "OGBrawlerSimulatableComponent.h"
+
+#include <string_view>
+
+namespace
+{
+
+TAutoConsoleVariable<FString> CVarLocalPlayerScript(
+    TEXT("og.test.localPlayerScript"),
+    TEXT(""),
+    TEXT("Agent lever for local co-op, not in Shipping. Steps such as join@10;join@15;leave@30: seconds after the primary ")
+    TEXT("player's brawler registers in the session. Read once, at the primary local controller's first tick. Empty is off."),
+    ECVF_Default);
+
+uint32 localPlayerScriptElapsedMilliseconds(double startSeconds)
+{
+    const double elapsed = (FPlatformTime::Seconds() - startSeconds) * 1000.0;
+    if (elapsed <= 0.0)
+        return 0u;
+    if (elapsed >= static_cast<double>(brawlerLocalPlayerScript::kMaxMilliseconds))
+        return brawlerLocalPlayerScript::kMaxMilliseconds;
+    return static_cast<uint32>(elapsed);
+}
+
+} // namespace
+#endif
+
 AOGBrawlerPlayerController::AOGBrawlerPlayerController()
 {
-    // Layer 1 — disable engine's "auto-fall-back to suggested pawn as view
-    // target" path. APlayerController::AutoManageActiveCameraTarget gates on
-    // this flag; false makes it a no-op, which kills Clobber #1 identified in
-    // impl_notes_phase-d_task-9.md (SetPawn / APawn::PossessedBy invoking
-    // AutoManage → PCM->SetViewTarget(pawn, blend=0)). Our refreshViewTarget
-    // covers the work AutoManage would have done.
+    // ⛔G-01  docs/OGBrawlerPlayerController-guards.md
     bAutoManageActiveCameraTarget = false;
 
-    // Layer 2 enabler — install our PCM subclass so refreshViewTarget can
-    // drive its setSuppressPawnFallback() chokepoint to drop Clobber #2
-    // (AcknowledgePossession's PCM->SetViewTarget(P, blend=0)).
+    // ⛔G-02  docs/OGBrawlerPlayerController-guards.md
     PlayerCameraManagerClass = AOGBrawlerPlayerCameraManager::StaticClass();
 }
 
@@ -41,14 +66,8 @@ void AOGBrawlerPlayerController::JoinLocalPlayer()
 
     UGameplayStatics::CreatePlayer(world, /*ControllerId=*/-1, /*bSpawnPlayerController=*/true);
 
-    // The engine allows at most MaxSplitscreenPlayers local players per client (4 by
-    // default) and refuses the next one client-side, before anything reaches the server.
-    // Tell the player instead of failing silently [og-brawler-uploadtosteam task 13].
-    // ⚠ The local-player COUNT decides, not CreatePlayer's return value: on a network
-    // client it returns null even on success, because the new player's controller only
-    // arrives later from the server (measured). Rationale:
-    // Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md section 14.
     UGameViewportClient* const viewportClient = world->GetGameViewport();
+    // ⛔G-03  docs/OGBrawlerPlayerController-guards.md
     if (viewportClient != nullptr && gameInstance != nullptr
         && gameInstance->GetNumLocalPlayers() == localPlayersBefore
         && localPlayersBefore >= viewportClient->MaxSplitscreenPlayers)
@@ -57,16 +76,12 @@ void AOGBrawlerPlayerController::JoinLocalPlayer()
             session->noteLocalPlayerLimitReached(viewportClient->MaxSplitscreenPlayers);
     }
 
-    // Belt-and-suspenders splitscreen disable: re-flush at join time in case
-    // any per-LP-add path reactivated splitscreen state.
     if (UGameViewportClient* viewport = world->GetGameViewport())
     {
         viewport->SetForceDisableSplitscreen(true);
         viewport->UpdateActiveSplitscreenType();
     }
 
-    // Fan out refreshViewTarget to all local PCs on this client so each PC
-    // re-evaluates its policy now that Num() has changed.
     if (UGameInstance* gi = GetGameInstance())
     {
         for (ULocalPlayer* lp : gi->GetLocalPlayers())
@@ -88,17 +103,6 @@ void AOGBrawlerPlayerController::LeaveLocalPlayer()
     UGameInstance* gameInstance = GetGameInstance();
     if (gameInstance == nullptr || GetLocalPlayer() == nullptr) return;
 
-    // The leave key (End; Insert before og-attackstatetransition-cleanup task 12, then BackSpace
-    // until task 13) removes the LAST local player (the highest-numbered), whichever local PC
-    // received it, and never LP0 -- UE's primary LP is load-bearing for the viewport (user ruling
-    // 2026-09-29, og-brawler-uploadtosteam task 13). The keyboard leave key always arrives on LP0,
-    // which owns the keyboard, and only there: one press, one removal.
-    // ⛔ ONLY THE LAST ONE. Client and server pair a split player's controller with its
-    //   local player by ARRAY INDEX (NetPlayerIndex = index in UNetConnection::Children
-    //   on both sides, and in the client's local-player list), so removing a middle one
-    //   would mis-pair the next joiner and the engine closes the whole connection
-    //   (BadChildConnectionIndex). Rationale: Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md
-    //   section 14.
     const TArray<ULocalPlayer*>& localPlayers = gameInstance->GetLocalPlayers();
     if (localPlayers.Num() <= 1)
     {
@@ -106,6 +110,7 @@ void AOGBrawlerPlayerController::LeaveLocalPlayer()
         return;
     }
 
+    // ⛔G-04  docs/OGBrawlerPlayerController-guards.md
     ULocalPlayer* const leavingPlayer = localPlayers.Last();
     AOGBrawlerPlayerController* const leaving =
         (leavingPlayer != nullptr) ? Cast<AOGBrawlerPlayerController>(leavingPlayer->GetPlayerController(world)) : nullptr;
@@ -118,16 +123,12 @@ void AOGBrawlerPlayerController::LeaveLocalPlayer()
     UE_LOG(LogOGJoinScreen, Log, TEXT("OGJoinScreen: leave local player: removing local player %d of %d"),
         localPlayers.Num() - 1, localPlayers.Num());
 
-    // UGameplayStatics::RemovePlayer alone never tells a server: on a network client it
-    // only drops the local player, and the server keeps the character. So the leaving
-    // player's own controller asks the server to remove its split connection first.
+    // ⛔G-06  docs/OGBrawlerPlayerController-guards.md
     if (leaving->GetLocalRole() != ROLE_Authority)
         leaving->ServerLeaveLocalPlayer();
 
     UGameplayStatics::RemovePlayer(leaving, /*bDestroyPawn=*/true);
 
-    // After the leaving LP's pawn is destroyed, fan out refreshViewTarget to
-    // remaining local PCs so each one re-evaluates policy with the new Num().
     if (UGameInstance* gi = GetGameInstance())
     {
         for (ULocalPlayer* remainingLp : gi->GetLocalPlayers())
@@ -143,15 +144,9 @@ void AOGBrawlerPlayerController::LeaveLocalPlayer()
 
 void AOGBrawlerPlayerController::ServerLeaveLocalPlayer_Implementation()
 {
-    // Server side of LeaveLocalPlayer. Only a split player (a child connection) can
-    // leave this way -- the primary leaves by disconnecting -- and only the LAST child
-    // of its connection, for the index pairing explained in LeaveLocalPlayer.
-    // Removal is what the engine's own disconnect does for each child
-    // (UChildConnection::CleanUp -> OnNetCleanup -> Destroy -> GameMode Logout), minus
-    // the rest of the connection. Rationale: Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md
-    // section 14.
     UChildConnection* const child  = Cast<UChildConnection>(NetConnection);
     UNetConnection* const   parent = (child != nullptr) ? child->Parent.Get() : nullptr;
+    // ⛔G-05  docs/OGBrawlerPlayerController-guards.md
     if (parent == nullptr || parent->Children.Num() == 0 || parent->Children.Last() != child)
     {
         UE_LOG(LogOGJoinScreen, Warning,
@@ -196,20 +191,106 @@ void AOGBrawlerPlayerController::SetupInputComponent()
 {
     Super::SetupInputComponent();
 
-    // Hard-key bindings for the local player join/leave so we don't depend on
-    // the in-game console (which is unavailable in some standalone build
-    // configurations).
-    // The keys are built from brawlerJoinScreen::kLocalCoopKeyNames -- the same
-    // constant the join screen's local co-op hint is written from -- so the hint
-    // and the binding cannot disagree; a name that is not an engine key fails a
-    // checkf at the first game start (og-brawler BrawlerJoinScreen-guards.md G-01,
-    // Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md section 7).
     if (InputComponent)
     {
         InputComponent->BindKey(joinScreenUImpl::localCoopAddPlayerKey(),    IE_Pressed, this, &AOGBrawlerPlayerController::JoinLocalPlayer);
         InputComponent->BindKey(joinScreenUImpl::localCoopRemovePlayerKey(), IE_Pressed, this, &AOGBrawlerPlayerController::LeaveLocalPlayer);
     }
 }
+
+void AOGBrawlerPlayerController::PlayerTick(float deltaTime)
+{
+    Super::PlayerTick(deltaTime);
+#if !UE_BUILD_SHIPPING
+    tickLocalPlayerScript();
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+void AOGBrawlerPlayerController::tickLocalPlayerScript()
+{
+    if (!m_localPlayerScriptRead)
+    {
+        if (!isPrimaryLocalController())
+            return;
+        m_localPlayerScriptRead = true;
+
+        const FString text = CVarLocalPlayerScript.GetValueOnGameThread();
+        m_localPlayerScript = brawlerLocalPlayerScript::parse(std::basic_string_view<TCHAR>(*text, text.Len()));
+        if (!m_localPlayerScript.accepted())
+        {
+            UE_LOG(LogOGJoinScreen, Warning,
+                TEXT("OGJoinScreen: local player script refused: token %d \"%s\" is %s; script \"%s\"; no step runs"),
+                static_cast<int32>(m_localPlayerScript.badTokenIndex) + 1,
+                *text.Mid(static_cast<int32>(m_localPlayerScript.badTokenOffset), static_cast<int32>(m_localPlayerScript.badTokenLength)),
+                *joinScreenUImpl::toFString(brawlerLocalPlayerScript::refusalName(m_localPlayerScript.refusal)),
+                *text);
+            return;
+        }
+        if (m_localPlayerScript.off())
+            return;
+        UE_LOG(LogOGJoinScreen, Log, TEXT("OGJoinScreen: local player script armed: steps=%d script \"%s\""),
+            static_cast<int32>(m_localPlayerScript.count), *text);
+    }
+
+    if (m_localPlayerScript.off() || m_localPlayerScriptNextStep >= m_localPlayerScript.count)
+        return;
+
+    if (!m_localPlayerScriptStarted)
+    {
+        const std::optional<unsigned int> simId = registeredSimIdOfPawn();
+        if (!simId.has_value())
+            return;
+        m_localPlayerScriptStarted      = true;
+        m_localPlayerScriptStartSeconds = FPlatformTime::Seconds();
+        UE_LOG(LogOGJoinScreen, Log, TEXT("OGJoinScreen: local player script started: the primary brawler registered as sim id %u"),
+            *simId);
+    }
+
+    const uint32 elapsedMilliseconds = localPlayerScriptElapsedMilliseconds(m_localPlayerScriptStartSeconds);
+    const brawlerLocalPlayerScript::Step* const step =
+        brawlerLocalPlayerScript::dueStep(m_localPlayerScript, m_localPlayerScriptNextStep, elapsedMilliseconds);
+    if (step == nullptr)
+        return;
+
+    ++m_localPlayerScriptNextStep;
+    UE_LOG(LogOGJoinScreen, Log, TEXT("OGJoinScreen: local player script step %d of %d: %s, due at %.3f s, run at %.3f s"),
+        static_cast<int32>(m_localPlayerScriptNextStep), static_cast<int32>(m_localPlayerScript.count),
+        *joinScreenUImpl::toFString(brawlerLocalPlayerScript::opName(step->op)),
+        step->atMilliseconds / 1000.0, elapsedMilliseconds / 1000.0);
+
+    // ⛔G-07  docs/OGBrawlerPlayerController-guards.md
+    if (step->op == brawlerLocalPlayerScript::Op::Join)
+        JoinLocalPlayer();
+    else
+        LeaveLocalPlayer();
+}
+
+bool AOGBrawlerPlayerController::isPrimaryLocalController() const
+{
+    const UGameInstance* const gameInstance = GetGameInstance();
+    return IsLocalController() && gameInstance != nullptr && GetLocalPlayer() != nullptr
+        && gameInstance->GetFirstGamePlayer() == GetLocalPlayer();
+}
+
+std::optional<unsigned int> AOGBrawlerPlayerController::registeredSimIdOfPawn() const
+{
+    const APawn* const pawn = GetPawn();
+    const UOGBrawlerSimulatableComponent* const component =
+        (pawn != nullptr) ? pawn->FindComponentByClass<UOGBrawlerSimulatableComponent>() : nullptr;
+    const AOGBrawlerSimulationManager* const manager =
+        AOGBrawlerSimulationManager::instanceFor(GetWorld(), GetNetMode() != NM_Client);
+    if (component == nullptr || manager == nullptr)
+        return std::nullopt;
+
+    for (const auto& [simId, registered] : manager->session().getRegisteredComponentsById())
+    {
+        if (registered.Get() == component)
+            return simId;
+    }
+    return std::nullopt;
+}
+#endif
 
 void AOGBrawlerPlayerController::fanOutRefreshToSiblings()
 {
@@ -257,23 +338,14 @@ void AOGBrawlerPlayerController::refreshViewTarget()
 {
     AActor* desired = computeDesiredViewTarget();
     if (desired == nullptr)
-        return; // No local brawler yet — lifecycle hook will refire.
+        return;
 
-    // Layer 2 control: sync the PCM's pawn-fallback filter with the policy.
-    // - desired == GetPawn() (solo mode): suppress=false. Engine fallback paths
-    //   align with our policy; let them through unmolested.
-    // - desired != GetPawn() (iso-cam mode): suppress=true. Engine attempts to
-    //   reassert VT=pawn at blend=0 (AcknowledgePossession's pattern) are
-    //   dropped at the PCM API boundary.
     if (auto* pcm = Cast<AOGBrawlerPlayerCameraManager>(PlayerCameraManager))
     {
         pcm->setSuppressPawnFallback(desired != GetPawn());
     }
 
-    // Iso -> solo: re-seed the solo camera at the iso angle (user decision, og-attackstatetransition-cleanup
-    // task 9). Only on the transition itself: the shared camera is the current view target and no blend
-    // to the pawn is already pending, so a refresh of an already-solo view keeps the player's angle.
-    // Rationale: Source/OGBrawlerUnreal/docs/OGBrawlerUECharacter-rationale.md section 14.
+    // ⛔G-09  docs/OGBrawlerPlayerController-guards.md
     if (desired == GetPawn()
         && Cast<ASharedIsometricCameraActor>(GetViewTarget()) != nullptr
         && (PlayerCameraManager == nullptr || PlayerCameraManager->PendingViewTarget.Target != desired))
