@@ -3,60 +3,39 @@
 
 #pragma once
 
-#include "OGSimulation/BodySlotOccupancy.h"
-#include "OGSimulation/RenderSnapshot.h"
-#include "OGSimulation/SimulatableList.h"
-#include "OGSimulation/SimulationObjectStorage.h"
-#include "OGSimulation/SimulationReconciliation.h"
-#include "OGSimulation/SimulationInputResolution.h"
-#include "OGSimulation/SimulationNetSync.h"
-#include "OGSimulation/SimulationIntegrationExecutor.h"
-#include "OGSimulation/SystemsExecutor.h"
-#include "OGSimulation/SimulationManager.h"
-#include "OGBrawler/SimulatableBrawlerTypes.h"
-#include "OGBrawler/SimulatableBrawler.h"
-#include "OGBrawler/BrawlerHitDetectionSystem.h"
-#include "OGBrawler/BrawlerHitRoutingSystem.h"
-#include "OGBrawler/BrawlerRingoutRespawnSystem.h"
-#include "OGBrawler/BrawlerRingoutScoreSystem.h"
+#include "OGBrawler/BrawlerComposition.h"
 
-struct BrawlerCompositionUImpl
-{
-	// ⛔G-01  docs/BrawlerCompositionUImpl-guards.md
-	using Simulatables    = SimulatableList<SimulatableBrawler>;
-	using Storage         = apply_t<SimulationObjectStorage,     Simulatables>;
-	using NetSync         = apply_t<SimulationNetSync,           Simulatables>;
-	using InputResolution = apply_t<SimulationInputResolution,   Simulatables>;
-	using Reconciliation  = apply_t<SimulationReconciliation,    Simulatables>;
-	using RenderSnapshot  = RenderSnapshotT<kMaxSimulatableSlots * 6>;
+#include <type_traits>
 
-	template <typename... SimulatableTs>
-	using IntegrationExecFor = SimulationIntegrationExecutor<
-		simulatableBrawler::StaticData, EngineTraits::BodyAdapter, EngineTraits::QueryAdapter, SimulatableTs...>;
-	using IntegrationExec = apply_t<IntegrationExecFor, Simulatables>;
+using BrawlerCompositionUImpl = BrawlerComposition<EngineTraits>;
 
-	using HitDetectionSystem =
-		brawlerHitDetection::System<EngineTraits::BodyAdapter, EngineTraits::QueryAdapter>;
-
-	using Systems = SystemList<
-		HitDetectionSystem,
+static_assert(std::is_same_v<BrawlerCompositionUImpl::Systems,
+	SystemList<
+		brawlerHitDetection::System<EngineTraits::BodyAdapter, EngineTraits::QueryAdapter>,
 		brawlerHitRouting::System,
 		brawlerRingout::ScoreSystem,
-		brawlerRingout::RespawnSlotSystem>;
-
-	template <typename... SystemTs>
-	using SystemsExecFor = SimulationSystemsExecutor<Simulatables, simulatableBrawler::StaticData, SystemTs...>;
-	using SystemsExec = apply_t<SystemsExecFor, Systems>;
-	static_assert(brawlerHitDetection::firesBefore<SystemsExec,
-					  HitDetectionSystem, brawlerHitRouting::System>,
-		"BrawlerSystemsExec must fire brawlerHitDetection::System BEFORE brawlerHitRouting::System "
-		"(firing order is template order): both run in preIntegrate, and routing branch 2 reads "
-		"the hitsThisTick the detector writes earlier in the SAME pass, branch 5 the guard block. "
-		"Reversed, routing reads them after the radial's integrate cleared them and before the "
-		"detector refilled them, so NO melee hit and NO guard block is ever routed - "
-		"og-netcode-v2-field-defects tasks 9 and 20.");
-
-	using Manager = SimulationManager<
-		IntegrationExec, NetSync, InputResolution, Reconciliation,
-		SystemsExec, Storage, simulatableBrawler::StaticData>;
-};
+		brawlerRingout::RespawnSlotSystem>>,
+	"BrawlerCompositionUImpl::Systems must be the brawler's four systems in their order before og-brawler-bevy task 1 moved "
+	"the composition into og-brawler's BrawlerComposition: hit detection over the Unreal engine traits' two adapters, hit "
+	"routing, the ring-out score, the ring-out respawn slot. Firing order is template order.");
+static_assert(std::is_same_v<BrawlerCompositionUImpl::SystemsExec,
+	SimulationSystemsExecutor<SimulatableList<SimulatableBrawler>, simulatableBrawler::StaticData,
+		brawlerHitDetection::System<EngineTraits::BodyAdapter, EngineTraits::QueryAdapter>,
+		brawlerHitRouting::System,
+		brawlerRingout::ScoreSystem,
+		brawlerRingout::RespawnSlotSystem>>,
+	"BrawlerCompositionUImpl::SystemsExec must be the systems executor it was before og-brawler-bevy task 1: over the "
+	"brawler's simulatables and static data, with the four systems in that order.");
+static_assert(std::is_same_v<BrawlerCompositionUImpl::Manager,
+	SimulationManager<
+		SimulationIntegrationExecutor<simulatableBrawler::StaticData, EngineTraits::BodyAdapter, EngineTraits::QueryAdapter,
+			SimulatableBrawler>,
+		SimulationNetSync<SimulatableBrawler>,
+		SimulationInputResolution<SimulatableBrawler>,
+		SimulationReconciliation<SimulatableBrawler>,
+		BrawlerCompositionUImpl::SystemsExec,
+		SimulationObjectStorage<SimulatableBrawler>,
+		simulatableBrawler::StaticData>>,
+	"BrawlerCompositionUImpl::Manager must be the simulation manager it was before og-brawler-bevy task 1: the integration "
+	"executor over the Unreal engine traits' adapters, the three peers and the storage over the brawler, the systems "
+	"executor pinned above and the brawler's static data.");

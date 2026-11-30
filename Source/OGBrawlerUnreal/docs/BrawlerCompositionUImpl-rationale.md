@@ -12,10 +12,14 @@
 # `BrawlerCompositionUImpl` — rationale
 
 Companion to `Source/OGBrawlerUnreal/BrawlerCompositionUImpl.h` (og-simulationscheduler-withjolt task
-81). Prohibitions: `BrawlerCompositionUImpl-guards.md`. The class that owns the members these aliases
-type is `UESimulationSession<BrawlerSessionTraitsUImpl>` since og-ue-simulationcomponentandmanagersplit task 24a, which names them through
-`BrawlerSessionTraitsUImpl::Composition` (`UESimulationSession-rationale.md` §2, in OGSimulationUnreal's docs);
-`AOGBrawlerSimulationManager` owned them until then (`OGBrawlerSimulationManager-rationale.md` §2).
+81). Prohibitions: `BrawlerCompositionUImpl-guards.md`. Since og-brawler-bevy task 1 the header is Unreal's
+instantiation of og-brawler's `BrawlerComposition` (`OGBrawler/BrawlerComposition.h`) and the order fence on it (§5);
+what the composition holds and why is og-brawler's `BrawlerComposition-rationale.md`. This file keeps the Unreal
+history. The class that owns the members these aliases type is og-sim-session's `SessionRuntime` since
+og-session-runtime task 31, held by `UESimulationSession<BrawlerSessionTraitsUImpl>` as its runtime and naming them through
+`BrawlerSessionTraitsUImpl::Composition`; `UESimulationSession` owned them from og-ue-simulationcomponentandmanagersplit
+task 24a (`UESimulationSession-rationale.md` §2, in OGSimulationUnreal's docs), and `AOGBrawlerSimulationManager` before
+(`OGBrawlerSimulationManager-rationale.md` §2).
 
 ---
 
@@ -39,14 +43,21 @@ consumers need to:
   A1 cycle by moving the brawler aliases into a traits header; this header is that move, and it
   absorbs og-tickdriver's draft task 10.
 
+Since og-brawler-bevy task 1 the chain itself is og-brawler's (§5): a host outside Unreal needs it too, and og-brawler
+cannot include an Unreal header. This header still gives the three consumers above their one name,
+`BrawlerCompositionUImpl`.
+
 ## 2. What it holds
 
-`struct BrawlerCompositionUImpl` holds member aliases, two of them alias templates (`IntegrationExecFor` and the systems'
-expander `SystemsExecFor`), and one `static_assert` (§4). og-ue-simulationcomponentandmanagersplit task 35 added a member
-list template, `BrawlerSystemList`, and a struct expander; task 36 replaced them with og-simulation's `SystemList` and
-the alias template. It is a
-struct and not a namespace so that the whole composition can be passed as **one template argument**, which is what
-a traits type (D2) is. Only the struct's name reaches file scope (`⛔G-01`).
+Since og-brawler-bevy task 1: `using BrawlerCompositionUImpl = BrawlerComposition<EngineTraits>;` and three `static_assert`s
+(§5). The members are the instantiation's, in og-brawler's order, and og-brawler's `BrawlerComposition-rationale.md` §2
+says what each is; only the alias's name reaches file scope here (og-brawler's `⛔G-01`).
+
+Until that task `struct BrawlerCompositionUImpl` held the member aliases itself, two of them alias templates
+(`IntegrationExecFor` and the systems' expander `SystemsExecFor`), and one `static_assert` (§4).
+og-ue-simulationcomponentandmanagersplit task 35 added a member list template, `BrawlerSystemList`, and a struct expander;
+task 36 replaced them with og-simulation's `SystemList` and the alias template. It was a struct and not a namespace so that
+the whole composition can be passed as **one template argument**, which is what a traits type (D2) is.
 
 | `AOGBrawlerSimulationManager` re-export | `BrawlerCompositionUImpl` member |
 |---|---|
@@ -75,37 +86,23 @@ UImpl's own alias of `BrawlerIntegrationExec` until task 24a, and the Jolt-only 
 (og-tickdriver task 8 replaced it with `TickDriverBackendUImpl`'s tick-driver alias, over the game binding
 BrawlerTickDriverGameUImpl; over og-sim-session's `SessionTickGame` since og-session-runtime task 26).
 
-**`Simulatables` is the single source of truth for the pack.** The storage, the three peers, the
-integration executor and the systems executor are all derived from it, and the manager from them;
-widen it and they all follow (`⛔G-01`). The OGSim primitives are named unqualified because the whole
-OGSim core lives in the global namespace.
-
-**`IntegrationExecFor` is a bind wrapper.** `SimulationIntegrationExecutor`'s leading three parameters
-are engine- and game-specific (the static data and the two physics adapters), so `apply_t` cannot
-unpack the pack marker into them. The wrapper fixes those three slots first, and `apply_t` then applies
-the pack, which keeps `Simulatables` the single source of truth.
-
-**`SystemsExec`'s template order is the systems' firing order**, and since task 35 that order is the order of the
-`Systems` list it is built from (§4). Detection must fire before routing in
-the same `preIntegrate` pass; the `static_assert` below the alias holds that (§3). The roles each system
-fires on are not set here: each system declares its own role affinity, and the executor gates every
-hook on the role the manager hands it.
-
-**The 6 in `RenderSnapshot`** is the number of bodies in the brawler's physics composite. The
-class-scope `static_assert` in og-simulation's `TickDriverPresenter` checks it: the snapshot's `kMaxBodies` must equal
-the render source's `kMaxSimulatableSlots` times the presenter's `kDeclarationsPerSlot` (`declarationCountOf` the
-source's `PhysicsComposite`, the brawler's physics composite).
+The single source of truth (`Simulatables`), the two bind wrappers, the firing order and the 6 in `RenderSnapshot` moved with
+the chain; they are og-brawler's `BrawlerComposition-rationale.md` §2.
 
 **No backend switch.** The adapter types come from the configuration's `EngineTraits`, which `BrawlerSessionTraitsUImpl.h` names since
 og-session-runtime task 31 (`PhysicsBackendUImpl.h` before, which held the switch until
-og-session-runtime task 3 removed it), so this header never had an `OG_PHYSICS_BACKEND_CHAOS` of its own. It does not include `OGBrawlerSimulationManager.h`;
+og-session-runtime task 3 removed it), so this header never had an `OG_PHYSICS_BACKEND_CHAOS` of its own. Since og-brawler-bevy
+task 1 it hands that `EngineTraits` to og-brawler's template as its argument. It does not include `OGBrawlerSimulationManager.h`;
 the dependency runs the other way.
 
 ## 3. The compile-time checks
 
+* **Unreal keeps the pre-move types (og-brawler-bevy task 1).** The order fence in this header: §5.
 * **Detection fires before routing.** The `brawlerHitDetection::firesBefore` `static_assert` under
   `SystemsExec`, moved here from the UImpl with its message unchanged. The message still names `BrawlerSystemsExec`, the UImpl's re-export of `SystemsExec`.
-  Task 81 swapped the two systems in `SystemsExec` and saw the assert fail.
+  Task 81 swapped the two systems in `SystemsExec` and saw the assert fail. Since og-brawler-bevy task 1 the assert is a
+  member of og-brawler's `BrawlerComposition` with the same message, checked for every instantiation (that file's
+  rationale §3).
 * **The session's manager is this manager.** Since og-ue-simulationcomponentandmanagersplit task 24a the session's `compositionContractsHold` (og-sim-session's
   `SessionRuntime::compositionContractsHold` since og-session-runtime task 31, the Unreal session's before)
   asserts that the session's private `ManagerType` (this struct's `Manager`; since task 34 the session spells it as
@@ -131,6 +128,9 @@ the dependency runs the other way.
   passes that row; the `firesBefore` assert above is what fails it when detection no longer precedes routing (§4).
 
 ## 4. The systems list (og-ue-simulationcomponentandmanagersplit tasks 35 and 36)
+
+Since og-brawler-bevy task 1 the list is og-brawler's `BrawlerComposition::Systems` (`BrawlerComposition-rationale.md` §4,
+present tense); this section is its history in this header, and the order fence of §5 pins it at the Unreal site.
 
 **What changed.** Until task 35 `SystemsExec` was spelled directly: `SimulationSystemsExecutor<Simulatables,
 simulatableBrawler::StaticData, HitDetectionSystem, brawlerHitRouting::System, brawlerRingout::ScoreSystem>`. Since task
@@ -174,3 +174,38 @@ and is checked by no row: the session's row compares two types built from the sa
 
 **The ruling (user, 2026-10-24).** A game also uses og-simulation's own integration executor and systems executor; it
 chooses the systems and their order, its static data, its engine (through its traits) and its physics backend.
+
+## 5. og-brawler-bevy task 1: the composition moves to og-brawler
+
+**What moved.** The includes and the struct moved to og-brawler's `OGBrawler/BrawlerComposition.h`: first verbatim (step (a)),
+then (step (b)) as `template <typename EngineTraitsT> struct BrawlerComposition`, whose four `EngineTraits::` names became
+`typename EngineTraitsT::`. The `firesBefore` assert and G-01 went with it (this file's G-01 is retired; og-brawler's G-01 is
+its successor). The brawler's systems' emplace moved with it, from `BrawlerSessionGameUImpl::emplaceSystems`'s body to og-brawler's
+`BrawlerSessionGame::emplaceSystems<CompositionT>`, which the Unreal hook calls with `BrawlerCompositionUImpl`
+(`BrawlerSessionGameUImpl-rationale.md` §10).
+
+**What stayed.** The header keeps its name, its include path and its role: `BrawlerSessionTraitsUImpl.h` and
+`OGBrawlerSimulationManager.h` include it, and `BrawlerSessionTraitsUImpl::Composition`, the traits' core-system asserts and
+`BrawlerSessionGameUImpl`'s two hooks name `BrawlerCompositionUImpl` as before.
+
+**`using`, not a derived struct.** `BrawlerCompositionUImpl` is an alias, so it and `BrawlerComposition<EngineTraits>` are one
+type, and `Composition::Manager`, `::SystemsExec` and `::Systems` are the instantiation's own members. A
+`struct BrawlerCompositionUImpl : BrawlerComposition<EngineTraits> {}` would have been a second type with the same members. No
+file declares `BrawlerCompositionUImpl` ahead of its definition (a forward declaration of a struct would not compile against an
+alias), so the alias keeps every existing spelling compiling.
+
+**The order fence.** Three `static_assert`s compare the instantiation with the composition spelled out as it was before the move:
+
+| assert | spelled out |
+|---|---|
+| `Systems` | `SystemList<brawlerHitDetection::System<EngineTraits::BodyAdapter, EngineTraits::QueryAdapter>, brawlerHitRouting::System, brawlerRingout::ScoreSystem, brawlerRingout::RespawnSlotSystem>` |
+| `SystemsExec` | `SimulationSystemsExecutor<SimulatableList<SimulatableBrawler>, simulatableBrawler::StaticData, …>` over the same four systems |
+| `Manager` | `SimulationManager<SimulationIntegrationExecutor<simulatableBrawler::StaticData, EngineTraits::BodyAdapter, EngineTraits::QueryAdapter, SimulatableBrawler>, SimulationNetSync<SimulatableBrawler>, SimulationInputResolution<SimulatableBrawler>, SimulationReconciliation<SimulatableBrawler>, BrawlerCompositionUImpl::SystemsExec, SimulationObjectStorage<SimulatableBrawler>, simulatableBrawler::StaticData>` |
+
+The third names `BrawlerCompositionUImpl::SystemsExec`, which the second has pinned, so the executor is spelled once. The fence
+keeps any change to Unreal's systems, their order or the manager's arguments from passing silently: `firesBefore` sees only
+detection against routing. *Seen failing (task 1):* the score and respawn-slot systems swapped in og-brawler's list (the first two
+asserts fail, `firesBefore` holds); routing before detection (`firesBefore` and the first two fail); the manager's net-sync and
+input-resolution arguments swapped (the third fails). *The fence's premise, measured (task 1):* the pre-move struct, verbatim
+from this header before step (a) and renamed, compiled beside the alias, and each of its eleven members is the same type as
+`BrawlerCompositionUImpl`'s; with that struct's list reordered, the comparison fails on `Systems`, `SystemsExec` and `Manager`.

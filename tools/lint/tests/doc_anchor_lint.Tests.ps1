@@ -182,6 +182,139 @@ LiveKey=7
 4. `src/CorrectionCache.h:9999`
 5. `src/CorrectionCache.h` :: `pushPredictionTick`
 '@
+
+    # A Rust crate under src/rcrate, for the Rust arm's Context only: a .rs file
+    # anywhere in the scan roots turns the arm on, so the shared fixture above
+    # stays Rust-free and every older Context lints exactly as it did.
+    # Each shape a naive scanner gets wrong is here once:
+    #   a NESTED block comment that still holds a retired name after its inner `*/`;
+    #   a string holding `//` and `{`, followed by real code on the same line;
+    #   an item declared inside a function body (no path can name it);
+    #   a NON-pub `struct Hidden` at a line start, which the C++ declaration test
+    #   would read, beside a file that mentions `sides`;
+    #   `build.rs` (a file named build*) and a copy of the crate under `target/`.
+    function Add-RustFixture {
+        param([string]$Root)
+        $crate = Join-Path $Root 'src/rcrate'
+        New-Item -ItemType Directory -Force -Path (Join-Path $crate 'src') | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $crate 'target/debug') | Out-Null
+        Set-Content -LiteralPath (Join-Path $crate 'Cargo.toml') -Value @'
+[package]
+name = "fix-crate"
+version = "0.1.0"
+'@
+        Set-Content -LiteralPath (Join-Path $crate 'src/lib.rs') -Value @'
+//! The fixture crate for doc_anchor_lint's Rust arm.
+pub mod shapes;
+
+pub mod inner {
+    pub fn helper() -> u32 { 1 }
+}
+
+#[macro_export]
+macro_rules! fix_macro {
+    () => { 0 };
+}
+
+extern "C" {
+    pub fn fix_abi_version() -> u32;
+}
+'@
+        Set-Content -LiteralPath (Join-Path $crate 'src/shapes.rs') -Value @'
+use std::collections::{HashMap, HashSet};
+
+pub const MAX_SIDES: u32 = 8;
+pub static mut COUNTER: u32 = 0;
+pub type Sides = u32;
+const URL: &str = "http://example.invalid/{"; pub fn after_url() -> u32 { 2 }
+
+/* An outer comment /* with a nested one */ that still holds Shape::retired_in_nested
+   and pub fn retired_free_fn() {} */
+
+pub struct Shape {
+    pub sides: Sides,
+    pub(crate) name: &'static str,
+}
+
+struct Hidden;
+
+impl Shape {
+    pub fn area(&self) -> f64 {
+        fn local_only() -> f64 { 0.0 }
+        let brace = '{';
+        local_only()
+    }
+}
+
+pub enum ShapeError {
+    TooSmall,
+    #[allow(dead_code)]
+    TooLarge { by: u32 },
+    Odd(u32),
+}
+
+pub trait Measure {
+    fn perimeter(&self) -> f64;
+    const UNIT: &'static str;
+}
+
+pub struct Square;
+
+impl Measure for Square {
+    fn perimeter(&self) -> f64 { 4.0 }
+    const UNIT: &'static str = "m";
+}
+
+impl From<u32> for Square {
+    fn from(_: u32) -> Self { Square }
+}
+
+impl crate::shapes::Square {
+    pub fn side_len(&self) -> f64 { 1.0 }
+}
+
+pub struct Wrapper<T>(T);
+
+impl<T: Clone> Wrapper<T> where T: Copy {
+    pub fn unwrap_it(self) -> T { self.0 }
+}
+'@
+        Set-Content -LiteralPath (Join-Path $crate 'build.rs') -Value @'
+const BUILD_ONLY: &str = "x";
+fn main() {}
+'@
+        Set-Content -LiteralPath (Join-Path $crate 'target/debug/ghost.rs') -Value @'
+pub struct Ghost { pub x: u32 }
+'@
+    }
+
+    # Every Rust declaration shape the arm records, one anchor each (23 in all).
+    $script:RustTrueDoc = @'
+# Rust: true
+
+1. `Shape::area`
+2. `Shape::sides`, `Shape::name`
+3. `ShapeError::TooSmall`, `ShapeError::TooLarge`, `ShapeError::Odd`
+4. `Measure::perimeter`, `Measure::UNIT`, `Square::perimeter`, `Square::UNIT`, `Square::from`, `Square::side_len`
+5. `shapes::MAX_SIDES`, `shapes::COUNTER`, `shapes::Sides`, `shapes::after_url`
+6. `fix_crate::shapes::Shape::area`, `crate::shapes::Shape`
+7. `inner::helper`, `fix_crate::fix_abi_version`, `fix_crate::fix_macro`
+8. `Wrapper::unwrap_it`
+9. `build::BUILD_ONLY`
+'@
+
+    # Six names the crate does NOT declare, and one true row.
+    $script:RustBadDoc = @'
+# Rust: known bad
+
+1. `Shape::no_such_member`
+2. `Shape::retired_in_nested`
+3. `Shape::local_only`
+4. `Square::sides`
+5. `Hidden::sides`
+6. `Ghost::x`
+7. `Shape::area`
+'@
 }
 
 Describe 'doc_anchor_lint' {
@@ -588,12 +721,13 @@ retired: `Engine.SomeRetiredCase`
                 $r = Invoke-Lint -Root $root
                 $r.Code | Should -Be 0
                 $r.Out  | Should -Match 'docs linted\s+: 2'
-                # NINE tiers are configured since the og-brawler plugin tier, the
+                # THIRTEEN tiers are configured since the og-brawler plugin tier, the
                 # og-simulation-unreal tier, the og-simulation-jolt tier, the
                 # og-simulation-jolt-unreal tier, the og-net tier, the og-net-unreal
-                # tier and then the og-sim-net tier joined -DefaultDocDirs; this fixture
-                # builds two, so the other seven report ABSENT and still count as reported tiers.
-                $r.Out  | Should -Match 'default doc tiers\s+: 11'
+                # tier, the og-sim-net and og-sim-session tiers and then the two og-sim-host
+                # tiers joined -DefaultDocDirs; this fixture builds two, so the other eleven
+                # report ABSENT and still count as reported tiers.
+                $r.Out  | Should -Match 'default doc tiers\s+: 13'
             } finally { Remove-Item -LiteralPath $root -Recurse -Force }
         }
 
@@ -708,6 +842,88 @@ retired: `Engine.SomeRetiredCase`
                 $r = Invoke-Lint -Root $root -Docs @('doc/p.md')
                 $r.Code | Should -Be 1
                 $r.Out  | Should -Match 'PAIR: symbol absent from that file'
+            } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+        }
+    }
+
+    Context 'The Rust arm (.rs declarations)' {
+
+        It 'is OFF on a tree without .rs: a Rust-shaped token stays UNCHECKED and the counts are the old ones' {
+            $root = New-FixtureRoot
+            try {
+                Set-Content -LiteralPath (Join-Path $root 'doc/r.md') -Value "``content_hash`` in ``src/lib.rs``"
+                $r = Invoke-Lint -Root $root -Docs @('doc/r.md') -Extra @{ RustStrict = $true }
+                $r.Code | Should -Be 0
+                $r.Out  | Should -Match 'rust files indexed    : 0 \(Rust arm off'
+                $r.Out  | Should -Match 'anchors CHECKED       : 0'
+                $r.Out  | Should -Match 'tokens UNCHECKED      : 2 '
+            } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+        }
+
+        It 'resolves every declaration shape it records, and is SILENT on the true doc' {
+            $root = New-FixtureRoot
+            try {
+                Add-RustFixture -Root $root
+                Set-Content -LiteralPath (Join-Path $root 'doc/rust_true.md') -Value $script:RustTrueDoc
+                $r = Invoke-Lint -Root $root -Docs @('doc/rust_true.md')
+                $r.Out  | Should -Match 'RESULT: CLEAN'
+                $r.Out  | Should -Match 'anchors CHECKED       : 23'
+                $r.Out  | Should -Match 'rust files indexed    : 3 \(Rust arm on'
+                $r.Code | Should -Be 0
+            } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+        }
+
+        It 'FIRES on each name the crate does not declare, and leaves the true row alone' {
+            $root = New-FixtureRoot
+            try {
+                Add-RustFixture -Root $root
+                Set-Content -LiteralPath (Join-Path $root 'doc/rust_bad.md') -Value $script:RustBadDoc
+                $r = Invoke-Lint -Root $root -Docs @('doc/rust_bad.md')
+                $r.Code | Should -Be 1
+                $r.Out  | Should -Match 'RESULT: 6 UNRESOLVED ANCHOR'
+                $r.Out  | Should -Match 'rust_bad\.md:3\s+Shape::no_such_member'     # missing
+                $r.Out  | Should -Match 'rust_bad\.md:4\s+Shape::retired_in_nested'  # only in a NESTED block comment
+                $r.Out  | Should -Match 'rust_bad\.md:5\s+Shape::local_only'         # declared inside a function body
+                $r.Out  | Should -Match 'rust_bad\.md:6\s+Square::sides'             # a member of a DIFFERENT type
+                $r.Out  | Should -Match 'rust_bad\.md:7\s+Hidden::sides'             # the C++ declaration test must not read .rs
+                $r.Out  | Should -Match 'rust_bad\.md:8\s+Ghost::x'                  # under target/, which is not indexed
+                $r.Out  | Should -Not -Match 'Shape::area\s+--'
+            } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+        }
+
+        It 'reads Rust anchors only with -RustStrict: .rs FILE and PAIR, snake and SCREAMING names, crate names, macros' {
+            $root = New-FixtureRoot
+            try {
+                Add-RustFixture -Root $root
+                $doc = @'
+# Rust: strict shapes
+
+1. `src/rcrate/src/shapes.rs` :: `after_url`
+2. `src/rcrate/src/shapes.rs:6`
+3. `after_url`, `MAX_SIDES`, `fix_crate`, `fix_macro!`
+4. `src/rcrate/src/retired.rs`
+5. `retired_free_fn`
+6. `no_macro!`
+7. `if ok { drifted_name(); }`
+8. `src/rcrate/src/shapes.rs:999`
+'@
+                Set-Content -LiteralPath (Join-Path $root 'doc/strict.md') -Value $doc
+                # Off: none of these shapes is an anchor, so the run is clean.
+                $off = Invoke-Lint -Root $root -Docs @('doc/strict.md')
+                $off.Code | Should -Be 0
+                $off.Out  | Should -Match '-RustStrict off'
+                $off.Out  | Should -Match 'anchors CHECKED       : 0'
+                # On: rows 1-3 resolve (6 anchors), rows 4-8 each fire once.
+                $on = Invoke-Lint -Root $root -Docs @('doc/strict.md') -Extra @{ RustStrict = $true }
+                $on.Code | Should -Be 1
+                $on.Out  | Should -Match '-RustStrict on'
+                $on.Out  | Should -Match 'anchors CHECKED       : 11'
+                $on.Out  | Should -Match 'RESULT: 5 UNRESOLVED ANCHOR'
+                $on.Out  | Should -Match 'strict\.md:6\s+src/rcrate/src/retired\.rs\s+-- FILE does not resolve'
+                $on.Out  | Should -Match 'strict\.md:7\s+retired_free_fn\s+-- RUST NAME'
+                $on.Out  | Should -Match 'strict\.md:8\s+no_macro!\s+-- RUST MACRO'
+                $on.Out  | Should -Match 'strict\.md:9\s+drifted_name\s+-- IDENTIFIER not found .*inside snippet'
+                $on.Out  | Should -Match 'strict\.md:10\s+src/rcrate/src/shapes\.rs:999\s+-- LINE out of range'
             } finally { Remove-Item -LiteralPath $root -Recurse -Force }
         }
     }

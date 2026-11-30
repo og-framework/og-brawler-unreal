@@ -67,6 +67,40 @@
     Everything else inside backticks is COUNTED AND REPORTED AS UNCHECKED.
 
     ------------------------------------------------------------------------
+    THE RUST ARM - on only when a scan root holds a .rs file
+    ------------------------------------------------------------------------
+    A tree without .rs files (outside the excluded folders, which include
+    cargo's `target`) lints exactly as before; the run prints `Rust arm off`.
+    On a Rust tree, .rs files are indexed with a Rust lexer (nested block
+    comments; `//` inside a string is not a comment), their code joins the
+    symbol text of every arm above, and QSYM gains a path check:
+
+      RUST PATH `Chunk::cut_from`         some .rs file DECLARES that path, as a
+                `layout::TerrainLayout`    `::` suffix of the item's full path:
+                `og_terrain::chunk::Chunk` crate name (Cargo.toml `name`, `-` as
+                                          `_`), the file's module folders and
+                                          stem, any inline `mod`, the item. The
+                                          items: fn, struct, enum, union, trait,
+                                          const, static, type, mod, macro_rules!;
+                                          the fn/const/type items of a trait or
+                                          an `impl` block (under its self type:
+                                          `impl Trait for X` puts them on X);
+                                          enum variants; named struct fields.
+                                          A leading `crate::` is dropped.
+                                          Rust has no C++ `class X` line, so the
+                                          QSYM declaration test (a) skips .rs
+                                          files; (b), the literal qualified name
+                                          in code, still reads them.
+
+    -RustStrict adds the Rust shapes that other languages share, so they are
+    opt-in: `.rs` as a FILE (and PAIR) extension; a RUST NAME, snake_case or
+    SCREAMING_SNAKE with at least one `_`, which must occur in non-comment code
+    or be an indexed crate's name; `name!`, which must be a macro_rules! name;
+    and both snake shapes inside a SNIPPET. A build document names CMake
+    variables, CMake commands, environment variables and `std` macros in
+    exactly those shapes, and every one would read as a missing Rust name.
+
+    ------------------------------------------------------------------------
     WHY COMMENT-STRIPPING IS LOAD-BEARING (do not remove it)
     ------------------------------------------------------------------------
     Symbol resolution runs against source text with `//`, `/* */` (and, in .ini,
@@ -120,6 +154,10 @@
       It is NOT parsed as an anchor and stays UNCHECKED - so a doc naming a
       renamed method through its owner still goes unverified. The remedy is to
       cite the method on its own, or as `Owner::method`, which both arms check.
+    * Rust: an item a macro generates (`impl ... for X` written by a
+      macro_rules! body) is not indexed, nor is a re-export (`pub use`) a path
+      of its own: cite the item under its declaring path. An item declared
+      inside a function body has no path and never resolves as one.
 
 .PARAMETER DocPaths
     Markdown files to lint. Defaults to every `.md` in every tier of
@@ -149,6 +187,11 @@
 
 .PARAMETER NoBareIdentifiers
     Turn off the IDENT rule (bare lowerCamelCase tokens).
+
+.PARAMETER RustStrict
+    On a tree the Rust arm is on for: also check `.rs` FILE and PAIR anchors,
+    bare snake_case / SCREAMING_SNAKE names, `name!` macros and the snake
+    names inside snippets (see THE RUST ARM). No effect on a tree without .rs.
 
 .PARAMETER NoCommentStrip
     Resolve symbols against raw source text. FOR THE NEGATIVE CONTROL ONLY - it
@@ -185,7 +228,9 @@ param(
         'Plugins/OGSimulation/Source/OGNet/og-net/OGNet/docs',
         'Plugins/OGSimulation/Source/OGNetUnreal/docs',
         'Plugins/OGSimulation/Source/og-sim-session/og-sim-net/OGSimNet/docs',
-        'Plugins/OGSimulation/Source/og-sim-session/og-sim-session/OGSimSession/docs'
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-session/OGSimSession/docs',
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-host/OGSimHost/docs',
+        'Plugins/OGSimulation/Source/og-sim-session/og-sim-host/OGSimHostStd/docs'
     ),
     [string[]]$ScanRoots = @(
         'Plugins',
@@ -202,6 +247,7 @@ param(
         'std', 'Chaos', 'FMath', 'UE', 'TArray', 'TMap', 'FString', 'FVector', 'FQuat'
     ),
     [switch]$NoBareIdentifiers,
+    [switch]$RustStrict,
     [switch]$NoCommentStrip,
     [switch]$Quiet
 )
@@ -250,11 +296,14 @@ if (-not $resolvedRoots) { Write-Host 'ERROR: no scan root resolved.'; exit 2 }
 # and a stale generated copy would resolve an anchor the live tree no longer
 # carries - a false negative of exactly the class this lint exists to catch.
 # ---------------------------------------------------------------------------
-$excludedDirs = @('Intermediate', 'Binaries', 'DerivedDataCache', 'Saved', '.git', '.vs', 'ThirdParty', 'glm')
+$excludedDirs = @('Intermediate', 'Binaries', 'DerivedDataCache', 'Saved', '.git', '.vs', 'ThirdParty', 'glm', 'target')
 $srcFiles = foreach ($r in $resolvedRoots) {
-    Get-ChildItem -Path $r -Recurse -File -Include *.h, *.hpp, *.cpp, *.ini, *.cs, *.md -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $r -Recurse -File -Include *.h, *.hpp, *.cpp, *.ini, *.cs, *.md, *.rs -ErrorAction SilentlyContinue |
         Where-Object {
             $parts = $_.FullName.Substring($RepoRoot.Length) -split '[\\/]'
+            # A Rust crate's build script is `build.rs`: the `build*` rule is for build-output FOLDERS, so for a .rs
+            # file it reads the folders only. Every other extension keeps the rule as it was (file names included).
+            if ($_.Extension -eq '.rs') { $parts = $parts[0..($parts.Count - 2)] }
             -not ($parts | Where-Object { $excludedDirs -contains $_ -or $_ -like 'build*' })
         }
 }
@@ -272,16 +321,272 @@ function Remove-Comments {
     return $t
 }
 
+# ---------------------------------------------------------------------------
+# 1b. The Rust arm. It is on when the scan roots hold at least one .rs file
+# (outside the excluded folders) and off otherwise, so a tree without Rust
+# lints exactly as before: same index, same grammar, same counts.
+#
+# Rust needs its own lexer, not Remove-Comments: block comments NEST
+# (`/* a /* b */ c */`), and `"//"` or `"/*"` inside a string literal is not a
+# comment. Split-RustSource returns two texts:
+#   Code      comments removed (line, doc `///` `//!`, and nested block
+#             comments), string and char literals KEPT - the symbol evidence,
+#             under the same rule as every other language here.
+#   Skeleton  Code with every string and char literal replaced by `0`, so a `{`
+#             or `;` inside a literal cannot move the declaration scanner.
+# ---------------------------------------------------------------------------
+$rxRustLex = [regex]::new(
+    '(?<lc>//[^\n]*)' +
+    '|(?<bc>/\*)' +
+    '|(?<lit>(?<![\w])[bc]?r(?<h>#*)"[\s\S]*?"\k<h>)' +
+    '|(?<lit>(?<![\w])[bc]?"(?:\\[\s\S]|[^"\\])*")' +
+    "|(?<lit>(?<![\w])b?'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}|[^\n])|[^'\\\n])')" +
+    "|(?<lt>'[A-Za-z_]\w*)")
+$rxRustBlockEdge = [regex]::new('/\*|\*/')
+function Split-RustSource {
+    param([string]$Text)
+    $code = [System.Text.StringBuilder]::new($Text.Length)
+    $skel = [System.Text.StringBuilder]::new($Text.Length)
+    $pos = 0
+    while ($pos -lt $Text.Length) {
+        $m = $rxRustLex.Match($Text, $pos)
+        if (-not $m.Success) { break }
+        $plain = $Text.Substring($pos, $m.Index - $pos)
+        [void]$code.Append($plain); [void]$skel.Append($plain)
+        if ($m.Groups['bc'].Success) {
+            $depth = 1; $j = $m.Index + 2
+            while ($depth -gt 0) {
+                $edge = $rxRustBlockEdge.Match($Text, $j)
+                if (-not $edge.Success) { $j = $Text.Length; break }
+                $depth += ($edge.Value -eq '/*') ? 1 : -1
+                $j = $edge.Index + 2
+            }
+            # Keep the comment's line breaks, so `(?m)^` patterns still see line starts.
+            $nl = ' ' + ("`n" * ($Text.Substring($m.Index, $j - $m.Index).Split("`n").Count - 1))
+            [void]$code.Append($nl); [void]$skel.Append($nl)
+            $pos = $j
+            continue
+        }
+        if ($m.Groups['lc'].Success) { [void]$code.Append(' '); [void]$skel.Append(' ') }
+        elseif ($m.Groups['lit'].Success) { [void]$code.Append($m.Value); [void]$skel.Append(' 0 ') }
+        else { [void]$code.Append($m.Value); [void]$skel.Append($m.Value) }
+        $pos = $m.Index + $m.Length
+    }
+    if ($pos -lt $Text.Length) { $rest = $Text.Substring($pos); [void]$code.Append($rest); [void]$skel.Append($rest) }
+    return , @($code.ToString(), $skel.ToString())
+}
+
+# The module path of a .rs file, as Rust spells it: the crate name (Cargo.toml's
+# `name`, `-` read as `_`), then the file's folders and stem below the crate,
+# without `src`, and without a final `lib`, `main` or `mod`.
+# `crates/og-terrain/src/chunk.rs` -> og_terrain::chunk; `src/lib.rs` -> og_terrain;
+# `tests/contract.rs` -> og_terrain::tests::contract. A file with no Cargo.toml
+# above it (inside -RepoRoot) is its own stem.
+function Get-RustModulePath {
+    param([System.IO.FileInfo]$File)
+    $dir = $File.Directory
+    $crateDir = $null
+    while ($dir -and $dir.FullName.Length -ge $RepoRoot.TrimEnd('\', '/').Length) {
+        if (Test-Path -LiteralPath (Join-Path $dir.FullName 'Cargo.toml')) { $crateDir = $dir; break }
+        $dir = $dir.Parent
+    }
+    $segs = [System.Collections.Generic.List[string]]::new()
+    if ($crateDir) {
+        $toml = [IO.File]::ReadAllText((Join-Path $crateDir.FullName 'Cargo.toml'))
+        $nm = [regex]::Match($toml, '(?ms)^\[package\][^\[]*?^\s*name\s*=\s*"(?<n>[^"]+)"')
+        $crate = $nm.Success ? $nm.Groups['n'].Value : $crateDir.Name
+        $segs.Add(($crate -replace '-', '_'))
+        [void]$rustCrates.Add(($crate -replace '-', '_'))
+        $rel = $File.FullName.Substring($crateDir.FullName.Length).TrimStart('\', '/') -replace '\.rs$', ''
+        $parts = @($rel -split '[\\/]')
+        if ($parts.Count -gt 1 -and $parts[0] -eq 'src') { $parts = $parts[1..($parts.Count - 1)] }
+        foreach ($p in $parts) { $segs.Add($p) }
+    } else {
+        $segs.Add($File.BaseName)
+    }
+    if ($segs.Count -gt 1 -and @('lib', 'main', 'mod') -contains $segs[$segs.Count - 1]) { $segs.RemoveAt($segs.Count - 1) }
+    return , $segs.ToArray()
+}
+
+# The declarations of one file, as full paths (`og_terrain::chunk::Chunk::cut_from`).
+# Recorded, in the module scopes (the file, an inline `mod x { }`, an
+# `extern "C" { }` block): `fn`, `struct`, `enum`, `union`, `trait`, `const`,
+# `static`, `type`, `mod` and `macro_rules!` names. Inside a `trait X { }` or an
+# `impl ... X { }` / `impl Trait for X { }` block: its `fn`, `const` and `type`
+# items, under X. Inside an `enum X { }`: its variants, under X. Inside a
+# `struct X { }` or `union X { }`: its named fields, under X. Nothing inside a
+# function body or an initialiser is recorded: no path can name it.
+$rxRustTok = [regex]::new("[A-Za-z_][A-Za-z0-9_]*|'[A-Za-z_]\w*|::|->|=>|[{}()\[\];,:<>#!=]")
+$rxRustIdent = [regex]::new('\A[A-Za-z_][A-Za-z0-9_]*\z')
+function Get-RustDeclarations {
+    param([string]$Skeleton, [string[]]$ModulePath)
+    $found = [System.Collections.Generic.List[string]]::new()
+    # A `use a::{b, c};` group opens an anonymous scope and closes it again, so
+    # it records nothing and needs no special case.
+    $toks = @($rxRustTok.Matches($Skeleton) | ForEach-Object { $_.Value })
+    $isIdent = { param($s) $null -ne $s -and $rxRustIdent.IsMatch($s) }
+    $stack = [System.Collections.Generic.List[object]]::new()
+    $stack.Add([pscustomobject]@{ Kind = 'mod'; Path = $ModulePath; Base = 0; Resume = $null })
+    $depth = 0          # ( ) and [ ] nesting
+    $pending = $null    # what the next `{` opens: mod trait enum struct union impl extern | fn (a body) | skip (an initialiser)
+    $pendingName = $null
+    $implToks = [System.Collections.Generic.List[string]]::new()
+    $afterSep = $true
+    $record = { param($path, $name) $found.Add((@($path) + $name) -join '::') }
+    for ($k = 0; $k -lt $toks.Count; $k++) {
+        $t = $toks[$k]
+        $top = $stack[$stack.Count - 1]
+        if ($t -eq '(' -or $t -eq '[') { $depth++; if ($pending -eq 'impl') { $implToks.Add($t) }; continue }
+        if ($t -eq ')' -or $t -eq ']') { $depth--; if ($pending -eq 'impl') { $implToks.Add($t) }; continue }
+        if ($t -eq '{') {
+            $kind = 'anon'; $path = $null; $resume = $null
+            if ($top.Kind -ne 'anon') {
+                switch ($pending) {
+                    { $_ -in 'mod', 'trait', 'enum', 'struct', 'union' } { $kind = $pending; $path = @($top.Path) + $pendingName }
+                    'extern' { $kind = 'mod'; $path = $top.Path }
+                    'impl' {
+                        $self = Get-RustImplSelf -Tokens $implToks.ToArray()
+                        if ($self) { $kind = 'impl'; $path = @($top.Path) + $self }
+                    }
+                    'skip' { $resume = 'skip' }
+                }
+            }
+            $stack.Add([pscustomobject]@{ Kind = $kind; Path = $path; Base = $depth; Resume = $resume })
+            $pending = $null; $afterSep = $true
+            continue
+        }
+        if ($t -eq '}') {
+            if ($stack.Count -gt 1) {
+                $popped = $stack[$stack.Count - 1]; $stack.RemoveAt($stack.Count - 1)
+                $depth = $popped.Base
+                $pending = $popped.Resume
+            }
+            $afterSep = $false
+            continue
+        }
+        if ($top.Kind -eq 'anon') { continue }
+        if ($t -eq ';' -and $depth -eq $top.Base) { $pending = $null; $afterSep = $true; continue }
+        if ($t -eq ',' -and $depth -eq $top.Base) { $afterSep = $true; continue }
+
+        if ($top.Kind -eq 'enum') {
+            if ($afterSep -and $depth -eq $top.Base) {
+                if ($t -eq '#') { continue }
+                if (& $isIdent $t) { & $record $top.Path $t }
+                $afterSep = $false
+            }
+            continue
+        }
+        if ($top.Kind -eq 'struct' -or $top.Kind -eq 'union') {
+            if ($afterSep -and $depth -eq $top.Base) {
+                if ($t -eq '#' -or $t -eq 'pub') { continue }
+                if ((& $isIdent $t) -and $k + 1 -lt $toks.Count -and $toks[$k + 1] -eq ':') { & $record $top.Path $t }
+                $afterSep = $false
+            }
+            continue
+        }
+
+        # A module, trait or impl scope: items.
+        if ($pending -eq 'impl') { $implToks.Add($t); continue }
+        $next = ($k + 1 -lt $toks.Count) ? $toks[$k + 1] : $null
+        if ($pending -eq 'extern' -and $t -eq 'fn') { $pending = $null }
+        if ($null -ne $pending) { continue }
+        switch -CaseSensitive ($t) {
+            'fn' { if (& $isIdent $next) { & $record $top.Path $next; $k++ }; $pending = 'fn' }
+            { $_ -in 'mod', 'trait', 'enum', 'struct' } {
+                if (& $isIdent $next) { & $record $top.Path $next; $pendingName = $next; $pending = $t; $k++ }
+            }
+            'union' {
+                # A contextual keyword: only `union Name` declares.
+                if ((& $isIdent $next) -and $next -ne 'fn') { & $record $top.Path $next; $pendingName = $next; $pending = 'union'; $k++ }
+            }
+            'const' {
+                if ($next -in 'fn', 'unsafe', 'async', 'extern') { break }
+                if ((& $isIdent $next) -and $next -ne '_') { & $record $top.Path $next; $k++ }
+                $pending = 'skip'
+            }
+            'static' {
+                $n = $next; $step = 1
+                if ($n -eq 'mut') { $n = ($k + 2 -lt $toks.Count) ? $toks[$k + 2] : $null; $step = 2 }
+                if (& $isIdent $n) { & $record $top.Path $n; $k += $step }
+                $pending = 'skip'
+            }
+            'type' { if (& $isIdent $next) { & $record $top.Path $next; $k++ }; $pending = 'skip' }
+            'macro_rules' {
+                if ($next -eq '!' -and $k + 2 -lt $toks.Count -and (& $isIdent $toks[$k + 2])) { & $record $top.Path $toks[$k + 2]; $k += 2 }
+                $pending = 'fn'
+            }
+            'impl' { $pending = 'impl'; $implToks.Clear() }
+            'extern' { $pending = ($next -eq 'crate') ? 'skip' : 'extern' }
+        }
+    }
+    return , $found.ToArray()
+}
+
+# The self type of an `impl` header: `impl<T> Trait<A> for path::Type<T> where ...`
+# -> `Type`; `impl Type` -> `Type`. $null when no name can be read.
+function Get-RustImplSelf {
+    param([string[]]$Tokens)
+    $i = 0
+    if ($Tokens.Count -gt 0 -and $Tokens[0] -eq '<') {
+        $angle = 0
+        for (; $i -lt $Tokens.Count; $i++) {
+            if ($Tokens[$i] -eq '<') { $angle++ } elseif ($Tokens[$i] -eq '>') { $angle--; if ($angle -eq 0) { $i++; break } }
+        }
+    }
+    $rest = @($Tokens[$i..($Tokens.Count - 1)] | Where-Object { $null -ne $_ })
+    if ($i -ge $Tokens.Count) { $rest = @() }
+    $angle = 0; $paren = 0; $forAt = -1; $whereAt = $rest.Count
+    for ($j = 0; $j -lt $rest.Count; $j++) {
+        switch ($rest[$j]) {
+            '<' { $angle++ } '>' { $angle-- } '(' { $paren++ } ')' { $paren-- } '[' { $paren++ } ']' { $paren-- }
+            'for' { if ($angle -eq 0 -and $paren -eq 0 -and $forAt -lt 0) { $forAt = $j } }
+            'where' { if ($angle -eq 0 -and $paren -eq 0) { $whereAt = $j; $j = $rest.Count } }
+        }
+    }
+    $from = ($forAt -ge 0) ? $forAt + 1 : 0
+    $self = $null
+    for ($j = $from; $j -lt $whereAt; $j++) {
+        $s = $rest[$j]
+        if ($s -eq '<') { break }
+        if ($s -in 'dyn', 'mut', '!', '::' -or $s.StartsWith("'")) { continue }
+        if ($rxRustIdent.IsMatch($s)) { $self = $s; continue }
+        if ($self) { break }
+    }
+    return $self
+}
+
 # Per-file raw text and comment-stripped code text. Markdown is indexed for path
 # resolution but never used as symbol evidence: a doc is not a declaration.
 $fileText = @{}
 $fileCode = @{}
+$rustFiles = [System.Collections.Generic.List[string]]::new()
+# Every `::` suffix of at least two segments of every recorded Rust declaration:
+# `Chunk::cut_from`, `chunk::Chunk::cut_from`, `og_terrain::chunk::Chunk::cut_from`.
+$rustPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$rustMacros = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+# The crate names (Cargo.toml's `name`, `-` read as `_`) of every crate an indexed .rs file belongs to.
+$rustCrates = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$rustDeclCount = 0
 foreach ($f in $srcFiles) {
     if ($f.Extension -eq '.md') { continue }
     $t = [IO.File]::ReadAllText($f.FullName)
     $fileText[$f.FullName] = $t
+    if ($f.Extension -eq '.rs') {
+        $split = Split-RustSource -Text $t
+        $fileCode[$f.FullName] = $split[0]
+        $rustFiles.Add($f.FullName)
+        $modPath = Get-RustModulePath -File $f
+        foreach ($full in (Get-RustDeclarations -Skeleton $split[1] -ModulePath $modPath)) {
+            $rustDeclCount++
+            $seg = $full -split '::'
+            for ($s = 0; $s -le $seg.Count - 2; $s++) { [void]$rustPaths.Add(($seg[$s..($seg.Count - 1)]) -join '::') }
+        }
+        foreach ($mm in [regex]::Matches($split[1], '(?<![\w])macro_rules\s*!\s*(?<n>[A-Za-z_][A-Za-z0-9_]*)')) { [void]$rustMacros.Add($mm.Groups['n'].Value) }
+        continue
+    }
     $fileCode[$f.FullName] = Remove-Comments -Text $t -Extension $f.Extension
 }
+$rustOn = $rustFiles.Count -gt 0
 # The text symbol lookups run against. -NoCommentStrip swaps in the raw text to
 # demonstrate the false negative; it must never be the default.
 $symbolText = if ($NoCommentStrip) { $fileText } else { $fileCode }
@@ -319,7 +624,29 @@ foreach ($kv in $symbolText.GetEnumerator()) {
 # ---------------------------------------------------------------------------
 # 2. Grammar
 # ---------------------------------------------------------------------------
-$rxFile = '^(?<p>(?:<[a-z]+>)?[A-Za-z0-9_./\\+-]+\.(?:h|hpp|cpp|ini|cs|md|yml|disabled))(?::(?<l1>\d+)(?:-(?<l2>\d+))?)?$'
+# -RustStrict, on a tree the Rust arm is on for (1b), adds four shapes, each
+# gated so that without it every token parses exactly as before:
+#   `.rs` joins the FILE (and so the PAIR) extensions;
+#   snake_case with at least one `_` (`cut_from`, `content_hash`) and
+#   SCREAMING_SNAKE with at least one `_` (`CONTENT_HASH_VERSION`), Rust's
+#   function, field and constant shapes, are RUST NAMEs - a single lowercase or
+#   uppercase word (`poll`, `ORIGIN`) stays prose, as it does for C++;
+#   `name!` is a macro call;
+#   and a snippet's inner identifiers include the two snake shapes.
+# They are opt-in because those shapes are not Rust's alone: a build document
+# names CMake variables (`CMAKE_ARCHIVE_OUTPUT_DIRECTORY`), CMake commands
+# (`add_compile_options`), environment variables, `std` macros and files a
+# later step generates, and every one of them would read as a missing Rust name.
+$rustStrict = $rustOn -and $RustStrict
+$rxFileExt = $rustStrict ? 'h|hpp|cpp|ini|cs|md|yml|disabled|rs' : 'h|hpp|cpp|ini|cs|md|yml|disabled'
+$rxFile = '^(?<p>(?:<[a-z]+>)?[A-Za-z0-9_./\\+-]+\.(?:' + $rxFileExt + '))(?::(?<l1>\d+)(?:-(?<l2>\d+))?)?$'
+$rxRustSnake = '^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$'
+$rxRustScream = '^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$'
+$rxRustMacro = '^(?<n>[A-Za-z_][A-Za-z0-9_]*)!$'
+$rxSnippetInner = '(?-i)\b(?:m_[A-Za-z_][A-Za-z0-9_]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)\b'
+if ($rustStrict) {
+    $rxSnippetInner = '(?-i)\b(?:m_[A-Za-z_][A-Za-z0-9_]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b'
+}
 $rxQSym = '^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+$'
 $rxMember = '^m_[A-Za-z_][A-Za-z0-9_]*$'
 # lowerCamelCase with at least one internal capital. `now`/`get`/`today` do not
@@ -432,9 +759,18 @@ function Test-QualifiedSymbol {
     if ($qsymMemo.TryGetValue($Token, [ref]$ok)) { return $ok }
     $seg = $Token -split '::'
     $cls = $seg[0]; $mem = $seg[-1]
-    # (a) a file declares the type AND mentions the member in code
-    if ($allWords.Contains($cls) -and $allWords.Contains($mem)) {
+    # (c) Rust: some .rs file DECLARES that path (see Get-RustDeclarations). A
+    #     leading `crate::` is the declaring crate, so it is read as its name.
+    if ($rustOn) {
+        $rp = ($seg[0] -eq 'crate' -and $seg.Count -gt 2) ? (($seg[1..($seg.Count - 1)]) -join '::') : $Token
+        if ($rustPaths.Contains($rp)) { $ok = $true }
+    }
+    # (a) a file declares the type AND mentions the member in code. C++ only: the
+    #     declaration test reads C++ keywords, and Rust has arm (c), which asks
+    #     for the member's own declaration, not any mention of its name.
+    if (-not $ok -and $allWords.Contains($cls) -and $allWords.Contains($mem)) {
         foreach ($kv in $symbolText.GetEnumerator()) {
+            if ($kv.Key.EndsWith('.rs')) { continue }
             $w = $fileWords[$kv.Key]
             if (-not ($w.Contains($cls) -and $w.Contains($mem))) { continue }
             if (Test-DeclaresType -Code $kv.Value -TypeName $cls) { $ok = $true; break }
@@ -691,6 +1027,27 @@ foreach ($doc in $resolvedDocs) {
                 continue
             }
 
+            # RUST NAMES (-RustStrict on a Rust tree only): snake_case and
+            # SCREAMING_SNAKE, each with at least one `_`, must occur in
+            # non-comment code, like IDENT, or be the name of an indexed crate;
+            # `name!` must be a `macro_rules!` name some .rs file declares.
+            if ($rustStrict -and -not $NoBareIdentifiers) {
+                if ($tok -cmatch $rxRustSnake -or $tok -cmatch $rxRustScream) {
+                    $checked++
+                    if (-not $rustCrates.Contains($tok) -and -not (Test-SymbolFast -Code $blobCode -Words $allWords -Symbol $tok)) {
+                        Add-Violation $doc $lineNo $tok 'RUST NAME not found in non-comment code under any scan root'
+                    }
+                    continue
+                }
+                if ($tok -cmatch $rxRustMacro) {
+                    $checked++
+                    if (-not $rustMacros.Contains($Matches['n'])) {
+                        Add-Violation $doc $lineNo $tok 'RUST MACRO: no .rs file declares it with macro_rules!'
+                    }
+                    continue
+                }
+            }
+
             # SNIPPET: a backticked code fragment (`if (!withinDepth) { ++x; }`)
             # is not one anchor, but the identifiers inside it are claims all the
             # same - and this is exactly where a name silently drifts, because no
@@ -698,7 +1055,7 @@ foreach ($doc in $resolvedDocs) {
             # wrote `++deepAnchorSkips` where the code says
             # `++diagnosticDeepAnchorSkips`, invisible to every whole-token rule.
             if (-not $NoBareIdentifiers -and $tok -match '[;{}()=]|\s') {
-                $inner = [regex]::Matches($tok, '(?-i)\b(?:m_[A-Za-z_][A-Za-z0-9_]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)\b')
+                $inner = [regex]::Matches($tok, $rxSnippetInner)
                 if ($inner.Count -gt 0) {
                     $seenInner = @{}
                     foreach ($im in $inner) {
@@ -753,6 +1110,11 @@ if (-not $Quiet) {
     }
     Write-Host "docs linted           : $($resolvedDocs.Count)"
     Write-Host "source files indexed  : $($srcFiles.Count)"
+    if ($rustOn) {
+        Write-Host "rust files indexed    : $($rustFiles.Count) (Rust arm on: $rustDeclCount declarations, $($rustPaths.Count) paths; -RustStrict $($rustStrict ? 'on' : 'off'))"
+    } else {
+        Write-Host 'rust files indexed    : 0 (Rust arm off: no .rs file under the scan roots)'
+    }
     Write-Host "anchors CHECKED       : $checked"
     Write-Host "tokens UNCHECKED      : $unchecked (distinct: $($uncheckedDistinct.Count)) - not parseable as an anchor"
     Write-Host "external ns SKIPPED   : $($externalSkipped.Count) -> $((($externalSkipped.Keys | Sort-Object) -join ', '))"

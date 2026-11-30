@@ -11,8 +11,6 @@
 #include "OGBrawler/OGBrawlerLog.h"
 #include "OGBrawlerUnreal/OGBuildIdentityUImpl.h"
 
-#include <utility>
-
 #define HasAuthority HasAuthority_is_constant_true_on_AOGBrawlerSimulationManager_use_worldIsAuthority_or_runsPrediction
 
 OGSIM_OPTIMIZE_OFF
@@ -46,9 +44,7 @@ void BrawlerSessionGameUImpl::beforeWorldBuild(UWorld& world, ENetMode netMode, 
 void BrawlerSessionGameUImpl::emplaceSystems(std::optional<BrawlerCompositionUImpl::SystemsExec>& systemsExec,
 	EngineTraits::BodyAdapter& bodyAdapter, EngineTraits::QueryAdapter& queryAdapter)
 {
-	systemsExec.emplace(std::piecewise_construct,
-		BrawlerHitDetectionSystem(bodyAdapter, queryAdapter),
-		brawlerHitRouting::System{}, brawlerRingout::ScoreSystem{}, brawlerRingout::RespawnSlotSystem{});
+	BrawlerSessionGame::emplaceSystems<BrawlerCompositionUImpl>(systemsExec, bodyAdapter, queryAdapter);
 }
 
 void BrawlerSessionGameUImpl::installGameLoggers(bool isAuthority)

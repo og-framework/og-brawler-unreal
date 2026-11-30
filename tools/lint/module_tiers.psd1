@@ -49,11 +49,21 @@
                                     MayNotInclude = @('OGNet', 'OGSimulationJolt', 'OGBrawler', 'OGNetUnreal', 'DVolume',
                                                       'ProceduralMountainSide', 'OGSimulationUnreal', 'OGSimulationJoltUnreal',
                                                       'OGBrawlerUnreal') }
+        OGSimHost              = @{ Tier = 4; EngineFree = $true; Group = 'og-sim-host'
+                                    Roots = @('**/og-sim-host/OGSimHost')
+                                    MayNotInclude = @('OGNet', 'OGSimulationJolt', 'OGBrawler', 'OGNetUnreal', 'DVolume',
+                                                      'ProceduralMountainSide', 'OGSimulationUnreal', 'OGSimulationJoltUnreal',
+                                                      'OGBrawlerUnreal') }
+        OGSimHostStd           = @{ Tier = 4; EngineFree = $true; Group = 'og-sim-host'
+                                    Roots = @('**/og-sim-host/OGSimHostStd')
+                                    MayNotInclude = @('OGSimulationJolt', 'OGBrawler', 'OGNetUnreal', 'DVolume',
+                                                      'ProceduralMountainSide', 'OGSimulationUnreal', 'OGSimulationJoltUnreal',
+                                                      'OGBrawlerUnreal') }
         OGNetUnreal            = @{ Tier = 4; EngineFree = $false; Roots = @('**/Source/OGNetUnreal') }
         DVolume                = @{ Tier = 4; EngineFree = $false; Roots = @('**/Source/dVolume') }
         ProceduralMountainSide = @{ Tier = 4; EngineFree = $false; Roots = @('**/Source/ProceduralMountainSide') }
         OGSimulationUnreal     = @{ Tier = 5; EngineFree = $false; Roots = @('**/Source/OGSimulationUnreal')
-                                    MayNotInclude = @('OGNet') }
+                                    MayNotInclude = @('OGNet', 'OGSimHostStd') }
         OGSimulationJoltUnreal = @{ Tier = 6; EngineFree = $false; Roots = @('**/Source/OGSimulationJoltUnreal') }
         OGBrawlerUnreal        = @{ Tier = 7; EngineFree = $false; Roots = @('**/Source/OGBrawlerUnreal')
                                     MayNotInclude = @('OGTickDriver') }

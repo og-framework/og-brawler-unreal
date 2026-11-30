@@ -80,7 +80,16 @@ C:\dev\UnrealEngine\Engine\Build\BatchFiles\Build.bat ^
   "C:\dev\og-brawler-unreal\OGBrawlerUnreal.uproject"
 
 .\Binaries\Win64\OGBrawlerTests\OGBrawlerTests.exe "[@og]"
+
+C:\dev\UnrealEngine\Engine\Build\BatchFiles\Build.bat ^
+  OGBrawlerStdTests Win64 Development ^
+  "C:\dev\og-brawler-unreal\OGBrawlerUnreal.uproject"
+
+.\Binaries\Win64\OGBrawlerStdTests\OGBrawlerStdTests.exe "[@og]"
 ```
+
+`oglltest` does not run `OGBrawlerStdTests` yet (it knows `simulation` and `brawler` only): build and run it with the two commands
+above.
 
 Or via og-tools:
 
@@ -104,6 +113,7 @@ See [`docs/low-level-tests.md`](docs/low-level-tests.md) for full LLT details an
 | `OGBrawlerUnrealClient` | Win64, Android | Client | Dedicated client |
 | `OGSimulationTests` | Win64 | LLT | Standalone simulation test exe |
 | `OGBrawlerTests` | Win64 | LLT | Standalone brawler test exe |
+| `OGBrawlerStdTests` | Win64 | LLT | The brawler's std traits on og-sim-host's Std host (its own exe: its `SimulatableOwnerTraits` differ from `OGBrawlerTests`') |
 
 ---
 
@@ -120,6 +130,7 @@ Source/
   ProceduralMountainSide/  Procedural terrain module     [MPL-2.0 → BUSL-1.1 pending C8]
   OGSimulationTests/   LLT target (extern/og-simulation-tests submodule)  [MPL-2.0]
   OGBrawlerTests/      LLT target (extern/og-brawler-tests submodule)     [BUSL-1.1]
+  OGBrawlerStdTests/   LLT target (og-brawler-tests' Source/OGBrawlerStdTests/)  [BUSL-1.1]
 tools/
   og-tools/            Submodule — og-framework/og-tools (v1.1.1)
 docs/

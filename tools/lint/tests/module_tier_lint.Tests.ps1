@@ -32,8 +32,9 @@ BeforeAll {
     }
 
     # The nodes each fixture family lacks on purpose: A5 fails on any other absent node.
-    $script:CleanAbsent = 'DVolume,OGNetUnreal,OGSimulationJolt,OGSimulationJoltUnreal,ProceduralMountainSide'
-    $script:GodotAbsent = 'DVolume,OGBrawler,OGBrawlerUnreal,OGNetUnreal,OGSimulationJolt,OGSimulationJoltUnreal,OGSimulationUnreal,ProceduralMountainSide'
+    $script:CleanAbsent = 'DVolume,OGNetUnreal,OGSimHost,OGSimHostStd,OGSimulationJolt,OGSimulationJoltUnreal,ProceduralMountainSide'
+    $script:GodotAbsent = 'DVolume,OGBrawler,OGBrawlerUnreal,OGNetUnreal,OGSimHost,OGSimHostStd,OGSimulationJolt,' +
+        'OGSimulationJoltUnreal,OGSimulationUnreal,ProceduralMountainSide'
 
     function script:Invoke-OnTree {
         param([string[]]$Names, [string]$Extra = '', [string]$Allow = $script:CleanAbsent)

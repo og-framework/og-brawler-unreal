@@ -71,8 +71,6 @@ public:
 #endif
 
 private:
-	using BrawlerHitDetectionSystem = BrawlerCompositionUImpl::HitDetectionSystem;
-
 	BrawlerRosterUImpl& m_roster;
 	BrawlerInputHistoryFeedUImpl& m_inputHistoryFeed;
 };

@@ -7,14 +7,18 @@ reasoning lives in `BrawlerCompositionUImpl-rationale.md`.
 
 **If this file and the source disagree, the source is authoritative and this file is stale.**
 
-The detection-before-routing order of `SystemsExec` is a `static_assert` in the header and needs no
-entry; so is the identity of the session's manager type with the manager the tick-driver binding names (both
-`BrawlerCompositionUImpl::Manager`), which `UESimulationSession.h` asserts in its `compositionContractsHold()` since
-og-ue-simulationcomponentandmanagersplit task 24a (`OGBrawlerSimulationManager.h` until then; rationale §3).
+The file has no live guard since og-brawler-bevy task 1: its one guard moved with the alias chain to og-brawler's
+`BrawlerComposition-guards.md` G-01 (§R). The header's own rules are compile-time checks and need no entry: Unreal's
+instantiation is the composition spelled out as it was before that task (three `static_assert`s, on `Systems`, `SystemsExec`
+and `Manager`; rationale §5). Detection before routing is the `firesBefore` `static_assert` in og-brawler's
+`BrawlerComposition.h`, and the identity of the session's manager type with the composition's `Manager` is asserted by
+og-sim-session's `SessionRuntime::compositionContractsHold` (rationale §3).
 
 ---
 
-## G-01 — the composition aliases live inside the struct, and `Simulatables` is their single source of truth
+## §R (moved) — G-01's text as it stood before its retirement
+
+### G-01 (retired) — the composition aliases live inside the struct, and `Simulatables` is their single source of truth
 
 **Tag site:** `BrawlerCompositionUImpl.h`, directly above `using Simulatables = SimulatableList<SimulatableBrawler>;`, first of the alias chain.
 
@@ -46,8 +50,21 @@ it.
   `SimulatableBrawler` itself does not follow, and the composition then disagrees with itself about
   which simulatables exist.
 
+*R0, og-brawler-bevy task 1:* the text above is the entry as it stood; its file-scope paragraph's counts are task 81's and
+were not re-taken. The successor states the consequence for og-brawler's header.
+
 ---
 
 ## §R — Retired ids
 
-*(None.)*
+⛔ **An id is never reused.** A retired id may be named in prose; it may never again appear as a `⛔G-nn` tag.
+
+### G-01 — RETIRED by og-brawler-bevy task 1 (2026-11-29): moved to og-brawler's `BrawlerComposition-guards.md` G-01
+
+**Was:** *"the composition aliases live inside the struct, and `Simulatables` is their single source of truth"* (the text
+above). Its tag sat in `BrawlerCompositionUImpl.h`, directly above `using Simulatables = SimulatableList<SimulatableBrawler>;`.
+
+**Why it retired.** The alias chain moved to og-brawler's `OGBrawler/BrawlerComposition.h` (step (a) of the task moved it with
+this file's tag; step (b) made it the class template `BrawlerComposition<EngineTraitsT>` and gave it og-brawler's own guards
+file). `BrawlerCompositionUImpl` is `BrawlerComposition<EngineTraits>`, and the prohibition, its consequence and why it is
+still a tag are og-brawler's G-01 there.

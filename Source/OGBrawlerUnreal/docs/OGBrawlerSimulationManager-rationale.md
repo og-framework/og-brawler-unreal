@@ -587,10 +587,14 @@ members, by way of the session's const `owner()`; since task 25 they are the ses
 
 ### The systems executor's adapters: the brawler's verification (was G-75's)
 
-The systems executor's guard moved to the session (`UESimulationSession-guards.md` G-01, in OGSimulationUnreal's docs):
-the hit detector, `BrawlerCompositionUImpl::HitDetectionSystem`, is emplaced in each role branch of the start-up from
-the integration layer's two adapters, and never from the reader: since task 27b by the brawler's hook `emplaceSystems`,
-which the session's `beginPlay` hands `*m_physAdapter` and `*m_queryAdapter` (`BrawlerSessionGameUImpl-rationale.md` §6). The brawler's measurement of why the reader is wrong stayed here:
+The systems executor's guard moved to the session (`UESimulationSession-guards.md` G-01, in OGSimulationUnreal's docs;
+og-sim-session's `SessionRuntime-guards.md` G-01 since og-session-runtime task 31): the hit detector,
+`BrawlerComposition::HitDetectionSystem` (og-brawler's template since og-brawler-bevy task 1, which `BrawlerCompositionUImpl`
+instantiates), is emplaced in the start-up from the integration layer's two adapters, and never from the reader: since task
+27b by the brawler's hook `emplaceSystems`, which the session handed `*m_physAdapter` and `*m_queryAdapter` in each role branch
+of its `beginPlay`, and which og-sim-session's `SessionRuntime::start` hands them once for both roles since og-session-runtime
+task 31 (`BrawlerSessionGameUImpl-rationale.md` §6). Since og-brawler-bevy task 1 the hook forwards to og-brawler's
+`BrawlerSessionGame::emplaceSystems` (`BrawlerSessionGameUImpl-rationale.md` §10). The brawler's measurement of why the reader is wrong stayed here:
 
 **Verified 2026-09-23 (Chaos configuration).** `ChaosPhysicsBodyAdapter::getBodyTransform` reads
 `proxy->GetPhysicsThreadAPI()`; `ChaosPhysicsBodyReaderAdapter::getBodyTransform` reads
@@ -627,13 +631,15 @@ constructor; the cvar read is in `MovementSchemeCVar.cpp`, unchanged.
 
 ### The alias chain
 
-Since task 81 the chain is defined in `struct BrawlerCompositionUImpl` (`BrawlerCompositionUImpl.h`; why it exists, the
-member table, the single source of truth and the bind wrapper are in `BrawlerCompositionUImpl-rationale.md`). Since
+Task 81 moved the chain into `struct BrawlerCompositionUImpl` (`BrawlerCompositionUImpl.h`; why that header exists and the
+member table are in `BrawlerCompositionUImpl-rationale.md`). Since og-brawler-bevy task 1 the chain is og-brawler's template
+`BrawlerComposition` (the single source of truth and the bind wrappers are in og-brawler's `BrawlerComposition-rationale.md`),
+and `BrawlerCompositionUImpl` is its instantiation over the Unreal engine traits. Since
 og-ue-simulationcomponentandmanagersplit task 24a the session names the composition through its traits (`BrawlerSessionTraitsUImpl::Composition` is
 `BrawlerCompositionUImpl`), and this class kept only the two re-exports its own code still named, `BrawlerHitDetectionSystem` and
 `ManagerType` (the two role branches' emplaces in `BeginPlay`), until task 27b moved the start-up into the session: the
-session names its own manager type, and the hit detector's alias is the hook class's (`BrawlerSessionGameUImpl`), so this
-class keeps none. The others were deleted with the members they typed:
+session names its own manager type, and the hit detector's alias became the hook class's (`BrawlerSessionGameUImpl`; since
+og-brawler-bevy task 1 a local alias in og-brawler's `BrawlerSessionGame::emplaceSystems`), so this class keeps none. The others were deleted with the members they typed:
 by task 24a with the composition, and by task 24b the three that typed the feed's bridges (the storage, reconciliation
 and input-resolution aliases). The
 row that `ManagerType` is the composition's manager moved to the session, which compares its own private manager type with

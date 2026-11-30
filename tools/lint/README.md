@@ -355,6 +355,7 @@ different repository under a different licence.
 | `-PathAlias`          | `<core>` → core headers, `<brawler>` → `Source/OGBrawlerUnreal/` | Prefix aliases used inside anchors. |
 | `-ExternalNamespaces` | `std Chaos FMath UE TArray …`    | Qualified roots skipped **and enumerated**. |
 | `-NoBareIdentifiers`  | off                              | Turns off the identifier/type/snippet rules. |
+| `-RustStrict`         | off                              | On a tree with `.rs` files: also the Rust shapes other languages share — see "The Rust arm". |
 | `-NoCommentStrip`     | off                              | **Negative control only** — see below. |
 
 Exit codes: **0** = clean · **1** = an unresolved anchor or an unused escape ·
@@ -372,11 +373,53 @@ Exit codes: **0** = clean · **1** = an unresolved anchor or an unused escape ·
 | MEMBER | `` `m_pendingResimAnchorTick` `` | it occurs in non-comment code somewhere |
 | IDENT / TYPE | `` `collectInputAll` ``, `` `ResimSweepDiagnostics` `` | same, for lowerCamelCase and PascalCase tokens |
 | SNIPPET | `` `if (!withinDepth) { ++x; }` `` | every identifier inside the fragment resolves |
+| RUST PATH | `` `Chunk::cut_from` ``, `` `layout::TerrainLayout` `` | a `.rs` file **declares** that path (Rust trees only — see below) |
 
 Everything else inside backticks is **counted and printed as UNCHECKED**. That
 number is part of the output on every run, clean or not: a lint that hides what it
 could not parse is the failure this project keeps repeating, and "clean" must never
 be readable as "verified".
+
+## The Rust arm (`.rs`)
+
+Added by og-brawler-bevy task 71: before it, no Rust name could resolve, so a doc about
+Rust code carried `lint-anchor-ignore` blocks, which hid its real anchors too.
+
+**It is on only when a scan root holds a `.rs` file** (outside the excluded folders,
+which now include cargo's `target`). Every run prints one line about it:
+`rust files indexed : 0 (Rust arm off: …)` on a tree without Rust, which then lints
+exactly as before — og-brawler-unreal's counts were equal line for line, A/B on one
+snapshot (2026-11-30). A `.rs` file's `build*` exclusion reads its folders only, so a
+crate's `build.rs` is indexed.
+
+On a Rust tree:
+
+- `.rs` files are lexed as Rust: line, doc and **nested** block comments are removed,
+  and a `//` or `{` inside a string or char literal is not code structure. String
+  literals stay in the symbol text, as for every other language.
+- Their code joins the symbol text of every arm, so a PascalCase TYPE such as
+  `` `TerrainProvider` `` resolves against it.
+- **QSYM gains the RUST PATH check.** The lint records every item's full path — the
+  crate name (`Cargo.toml`'s `name`, `-` read as `_`), the file's module folders and stem
+  (no `src`, no final `lib`/`main`/`mod`), any inline `mod`, the item — and a token
+  resolves when it is a `::` suffix of one: `` `Chunk::cut_from` ``,
+  `` `chunk::Chunk::cut_from` ``, `` `og_terrain::chunk::Chunk::cut_from` ``. Items:
+  `fn struct enum union trait const static type mod macro_rules!`; the `fn`/`const`/`type`
+  items of a trait, and of an `impl` block under its self type (`impl Trait for X` puts
+  them on `X`); enum variants; named struct fields. A leading `crate::` is dropped.
+- QSYM's C++ declaration test (a `class X` line plus any mention of the member) skips
+  `.rs` files: Rust has the path check, which asks for the member's own declaration.
+
+`-RustStrict` adds the shapes Rust shares with other languages, so they are opt-in: `.rs`
+as a FILE and PAIR extension; snake_case and SCREAMING_SNAKE names with at least one `_`
+(they must occur in non-comment code, or be an indexed crate's name); `name!` (a
+`macro_rules!` name); and both snake shapes inside a SNIPPET. Measured on og-brawler-bevy
+(2026-11-30): its build documents name CMake variables (`CMAKE_ARCHIVE_OUTPUT_DIRECTORY`),
+CMake commands (`add_compile_options`), environment variables, `println!` and a file a
+later task generates in exactly those shapes — 16 hits, none of them a Rust name.
+
+Not indexed: items a macro generates, re-exports (`pub use`), and anything declared
+inside a function body. Cite an item under its declaring path.
 
 ## Dotted registered names — Catch2 case names and console variables
 
@@ -464,6 +507,8 @@ declaration in the same change, and the reason says *why* it cannot resolve.
   `` `doc_anchor_lint.ps1` `` or `` `CMakeLists.txt` `` matches no arm and is UNCHECKED,
   so a renamed script or build file in a doc is not caught. Both of this directory's
   own lint scripts are cited that way today.
+- **`.rs` joins the FILE extensions only under `-RustStrict`**, and `Cargo.toml` never
+  does: without the switch a backticked `.rs` path is UNCHECKED.
 
 ## Tests
 
@@ -471,6 +516,8 @@ declaration in the same change, and the reason says *why* it cannot resolve.
 `tools/og-tools/tests/*.Tests.ps1`). Every context pairs a must-be-silent case with
 a must-fire case over the same fixture, so the lint's ability to fail is a test
 rather than a claim. The known-bad fixture seeds four real historical defects.
+The Rust arm's Context adds a small crate (`src/rcrate`) to its own fixtures only, so
+every other Context still runs on a tree without `.rs` files.
 
 ```pwsh
 pwsh -NoProfile -Command "Invoke-Pester tools/lint/tests -Output Detailed"
@@ -617,6 +664,7 @@ roots is reported `absent`, and arm A5 fails the run on it unless `-AllowAbsent`
 | `OGTickDriver` | 1 | yes | `**/Source/OGTickDriver`, `**/og-tickdriver/OGTickDriver` |
 | `OGSimulationJolt`, `OGSimNet`, `OGBrawler` | 2 | yes | their module folder and their library folder |
 | `OGSimSession` | 3 | yes | `**/Source/OGSimulationSession`, `**/og-sim-session/OGSimSession` |
+| `OGSimHost`, `OGSimHostStd` | 4 | yes | `**/og-sim-host/OGSimHost`, `**/og-sim-host/OGSimHostStd` (one group, `og-sim-host`) |
 | `OGNetUnreal`, `DVolume`, `ProceduralMountainSide` | 4 | no | their module folder |
 | `OGSimulationUnreal` | 5 | no | `**/Source/OGSimulationUnreal` |
 | `OGSimulationJoltUnreal` | 6 | no | `**/Source/OGSimulationJoltUnreal` |
@@ -655,12 +703,17 @@ connection, lane and budget types are borrowed by og-sim-net only.
 | `OGSimNet` | `OGTickDriver`, `OGSimulationJolt`, `OGBrawler` | it uses the core's port and og-sim's vocabulary headers, not the tick driver |
 | `OGBrawler` | `OGNet`, `OGTickDriver`, `OGSimulationJolt`, `OGSimNet` | the game's sims use the core only |
 | `OGSimSession` | `OGNet`, `OGSimulationJolt`, `OGBrawler`, every engine node | templated on the engine traits (no og-sim-jolt) and on the game's traits; og-net only through og-sim-net |
+| `OGSimHost` | `OGNet`, `OGSimulationJolt`, `OGBrawler`, every engine node | og-sim-host's core: Unreal will include it, so it reaches neither og-net (not even through OGNetUnreal) nor Jolt (the engine traits are a template parameter) nor a game |
+| `OGSimHostStd` | `OGSimulationJolt`, `OGBrawler`, every engine node | og-sim-host's Std port: it adds og-net to the core, and stays game-, backend- and engine-free |
+| `OGSimulationUnreal` | `OGNet`, `OGSimHostStd` | og-net only through OGNetUnreal and og-sim-net (og-session-runtime SR5); the Std port is for engines without their own threads and sockets, and stays out of Unreal |
 | `OGBrawlerUnreal` | `OGTickDriver` | og-sim-session's `SessionTickGame` is the tick driver's game (og-session-runtime task 26); the game module only links the OGTickDriver module, for the session templates it instantiates |
 
-The session's engine entries repeat what A1 already enforces (every engine node has a higher tier); they are listed so
-the row states the rule whole. Target-state rules for the engine adapters (OGSimulationUnreal stops including og-net,
-OGBrawlerUnreal stops including og-sim-net) are not in the table yet: today's tree still has those includes, and the
-task that removes them adds the row.
+The session's engine entries repeat what A1 already enforces (every engine node has a higher tier than tier 3); they are
+listed so the row states the rule whole. og-sim-host's two rows need theirs: `OGNetUnreal`, `DVolume` and
+`ProceduralMountainSide` share their tier 4, and A1 fires only on a higher tier, so without the list an og-sim-host header
+could include an Unreal module of its own tier (og-brawler-bevy task 3's review, F1). The
+target-state rule for the game module (OGBrawlerUnreal stops including og-sim-net) is not in the
+table yet: today's tree still has those includes, and the task that removes them adds the row.
 
 ## How an include is resolved
 

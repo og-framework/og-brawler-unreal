@@ -24,6 +24,8 @@ code.
   movement sub-simulation, the notify's dependants and the first-call pass's quoted comments.
 * **§8** is the two authority presentation hooks (og-input-latency task P5-20): the ring-out score push on a dedicated
   server, every authority since og-session-runtime task 14, from the session's authority presentation snapshot.
+* **§9** is the three statics that moved to og-brawler (og-session-runtime task 26).
+* **§10** is `emplaceSystems`' body, which moved to og-brawler with the composition (og-brawler-bevy task 1).
 * **§3** is how the header and the `.cpp` are compiled, and who includes the header.
 
 ---
@@ -178,7 +180,7 @@ the position of the brawler statements that sat there in the actor's `BeginPlay`
 | hook | brawler statements | when, which thread |
 |---|---|---|
 | `beforeWorldBuild(world, netMode, compositionExists, staticData)`, a member | the gravity cross-check (§6.1), then `m_roster.seedSpawnPointsFromLevel(world, netMode, compositionExists, staticData)` (`BrawlerRosterUImpl-rationale.md` §1) | once per session, first after the world check, before the composition is emplaced; game thread |
-| `static emplaceSystems(systemsExec, bodyAdapter, queryAdapter)` | the systems executor's emplace: the hit detector over the two adapters, then the hit routing, the ring-out score and (since og-input-latency task 2d) the ring-out respawn-slot systems | once per session, in the role's branch, after the integration layer, before the manager; game thread |
+| `static emplaceSystems(systemsExec, bodyAdapter, queryAdapter)` | the systems executor's emplace: the hit detector over the two adapters, then the hit routing, the ring-out score and (since og-input-latency task 2d) the ring-out respawn-slot systems; since og-brawler-bevy task 1 in og-brawler, which the hook calls (§10) | once per session, in the role's branch, after the integration layer, before the manager; game thread |
 | `static neutralInput()` | `simulatableBrawler::getZeroPlayerInput()`, the value of `setNeutralInput` | once per session, in the role's branch; game thread |
 | `static installGameLoggers(isAuthority)` | the `ogblog` sink lambda (`LogOGBrawler`, its verbosity from a leading `[Verbose]` / `[Warning]`), then `ogblog::setGlobal` | once per session, in the role's branch, after `simlog::setGlobal`; game thread |
 | `afterSessionConfigured(netMode)`, a member | `m_roster.checkSeeded(netMode)` (`BrawlerRosterUImpl-rationale.md` §1) | once per session, after the resim policy, before the backend line; game thread |
@@ -197,10 +199,13 @@ the position of the brawler statements that sat there in the actor's `BeginPlay`
   `isAuthority` parameter is the session's (manager design §4.3); the brawler's sink does not depend on it. The lambda's
   definition moved from beside the router lambda to the `ogblog::setGlobal` it feeds: a captureless lambda's definition has
   no effect, and nothing between the two positions named it.
-* **`emplaceSystems` names the hit detector** through the class's private alias `BrawlerHitDetectionSystem`
-  (`BrawlerCompositionUImpl::HitDetectionSystem`), the actor's alias until task 27b. Why the detector is built from the
-  integration layer's two adapters, never the reader, is the session's `UESimulationSession-guards.md` G-01 and the
-  brawler's verification in `OGBrawlerSimulationManager-rationale.md` §2.
+* **`emplaceSystems` named the hit detector** through the class's private alias `BrawlerHitDetectionSystem` (the
+  composition's hit detector, the actor's alias until task 27b), until og-brawler-bevy task 1 moved the body and the alias to
+  og-brawler (§10). The detector is now `BrawlerComposition::HitDetectionSystem`, og-brawler's member, which
+  `BrawlerCompositionUImpl` instantiates over the Unreal engine traits' adapters. Why the detector is built from the
+  integration layer's two adapters, never the reader, is the session's guard (`SessionRuntime-guards.md` G-01 in
+  og-sim-session since og-session-runtime task 31, `UESimulationSession-guards.md` G-01 before) and the brawler's
+  verification in `OGBrawlerSimulationManager-rationale.md` §2.
 * **`neutralInput()` and its guard (G-01, ruling Q-J).** The value is `getZeroPlayerInput()`, never `PlayerInput{}`: the
   brawler's zero input aims at `(0,0,1)`, and a value-initialized input does not. The session sets it on both roles; why the
   authority needs it too is the session's (`UESimulationSession-rationale.md` §11.3, `UESimulationSession-guards.md` G-23).
@@ -490,3 +495,20 @@ the `AuthorityPresentationSlice` struct and `rootBodyId(simulatable)`'s body. Th
 `Game::rootBodyId(…)` and `typename Game::AuthorityPresentationSlice` resolve as before. The guard on the neutral input moved
 with it (`BrawlerSessionGame-guards.md` G-01; this file's G-01 is retired). Why the other statics on the design's list stay here
 is og-brawler's `BrawlerSessionGame-rationale.md` §2.
+
+## §10 `emplaceSystems`' body moved to og-brawler (og-brawler-bevy task 1)
+
+The composition moved into og-brawler as `BrawlerComposition<EngineTraitsT>` (`BrawlerCompositionUImpl-rationale.md` §5), and
+the hook's body moved with it: its three statements, byte for byte, are the body of og-brawler's
+`BrawlerSessionGame::emplaceSystems<CompositionT>` (`BrawlerSessionGame-rationale.md` §1). The class keeps the declaration, so
+the session's `Game::emplaceSystems(systemsExec, bodyAdapter, queryAdapter)` resolves as before, and the definition in
+`BrawlerSessionGameUImpl.cpp` forwards: `BrawlerSessionGame::emplaceSystems<BrawlerCompositionUImpl>(systemsExec, bodyAdapter,
+queryAdapter)`.
+
+* **The private alias went with the body.** `BrawlerHitDetectionSystem` had one use, the emplace; it is now the template's local
+  alias of `CompositionT::HitDetectionSystem`, and the class has no private alias left.
+* **`<utility>` went with it.** The `.cpp` included it for `std::piecewise_construct` alone; og-brawler's header includes it now.
+* **Compiled.** The forwarder is in the `.cpp`'s `OGSIM_OPTIMIZE_OFF` region, as the body was. The body is a function template
+  now, and MSVC compiles a template's instantiation with the optimisation state at the end of the translation unit, which this
+  `.cpp` ends with on, so in Development the three statements compile optimised (the convention's accepted exception for moved
+  template code; they hold no floating-point arithmetic).
