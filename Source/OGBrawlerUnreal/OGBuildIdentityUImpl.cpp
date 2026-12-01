@@ -143,7 +143,7 @@ FString backendRefusalText(buildIdentityUImpl::BackendLoginVerdict verdict, cons
 constexpr simWireToken::Token kWireToken =
 	simWireToken::join({ simWireToken::kSimFragment, UEBrawlerNetConfig::kSimNetWireTokenFragment });
 
-static_assert(kWireToken.view() == "c15.r3.b3.e1.ro1.ck2",
+static_assert(kWireToken.view() == "c15.r3.b3.e2.ro1.ck2.pl1",
 	"Was the wire token built here from the six version constants (og-sim-metres-yup task 15, og-input-latency P5-6, "
 	"og-time-dilation task 2); og-session-runtime task 21 joins og-simulation's and og-sim-net's fragments instead. "
 	"A version bump changes this string: update it with OGBuildIdentity-rationale.md section 8.");

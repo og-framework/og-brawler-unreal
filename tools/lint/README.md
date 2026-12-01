@@ -421,6 +421,12 @@ later task generates in exactly those shapes — 16 hits, none of them a Rust na
 Not indexed: items a macro generates, re-exports (`pub use`), and anything declared
 inside a function body. Cite an item under its declaring path.
 
+Read loosely: a string literal is code, as for every language, so `"Chunk::gone"` in a
+`.rs` string passes QSYM's literal `A::B` check. Three impl headers (none in
+og-brawler-bevy on 2026-11-30): a braced const-generic argument (`impl Arr<{ 3 }>`)
+ends the header, so that block's items are not recorded; `impl Tr for for<'a> fn(&'a u8)`
+records its items under `for`; and `impl Tr for (A, B)` records them under `A`.
+
 ## Dotted registered names — Catch2 case names and console variables
 
 A test-case name and a console variable are **not identifiers**. They exist only as

@@ -291,7 +291,8 @@ count as bad decodes and drop. A roster of another version is refused (`RosterRe
 then ignores all sim traffic and asks to be disconnected. Either way the player would be admitted into a session
 that cannot work, the case the login check exists for (below). A build from before P5-6 presents the three-field
 token, which the server classifies as `Different`. `SimEnvelopeTest.cpp` in og-simulation-tests refuses the
-envelope version bytes 0 and 2, and `SimNetRosterTest.cpp` in og-sim-net's tests pins the roster's 1.
+envelope version bytes 0 and 2 (0, 1 and 3 since og-brawler-bevy task 49, below), and `SimNetRosterTest.cpp` in
+og-sim-net's tests pins the roster's 1.
 
 **The clock (og-time-dilation task 2).** A sixth version follows: og-sim-net's SimClock ping/pong
 (`ogsimnet::kClockWireVersion`, `OGSimNet/SimNetClock.h`), 2 since the pong carries its server tick's age (34 bytes; 1
@@ -302,24 +303,34 @@ precedent (og-sim-net owns its own versions). A build from before task 2 present
 which the server classifies as `Different` (a `static_assert` row checks both directions). The pong's layout is in
 og-sim-net's `SimNetClock-rationale.md` §2.
 
+**The local players (og-brawler-bevy task 49).** The envelope gained two kinds, og-sim-net's local-player request and
+refusal (11 and 12), so `kSimEnvelopeVersion` went to 2, and og-sim-net added a seventh version, its local-player body's
+(`ogsimnet::kLocalPlayerWireVersion`, `OGSimNet/SimNetLocalPlayers.h`), as the third field of its fragment, `pl1`. The
+token is therefore c15.r3.b3.e2.ro1.ck2.pl1 (24 characters). A build from before task 49 presents c15.r3.b3.e1.ro1.ck2,
+which the server classifies as `Different`; admitted, it would have every sim message refused by envelope version
+(`DecodeRefusal::Version`) both ways. The game's only change was this pin; no Unreal code sends or handles the new kinds.
+
 **The token.** `buildIdentityUImpl::wireToken()` is
-`c<correction>.r<ring>.b<bundle>.e<envelope>.ro<roster>.ck<clock>`, each version in decimal without leading zeros.
+`c<correction>.r<ring>.b<bundle>.e<envelope>.ro<roster>.ck<clock>.pl<local player>`, each version in decimal without
+leading zeros.
 Since og-session-runtime task 21 each module exports its own fields as one compile-time fragment, and
 `OGBuildIdentityUImpl.cpp` joins them with og-simulation's `simWireToken::join` (`SimWireToken.h`): og-simulation's
-`simWireToken::kSimFragment`, `c15.r3.b3.e1` from its four versions, then og-sim-net's `ogsimnet::kWireTokenFragment`,
-`ro1.ck2` from its roster and clock versions (`OGSimNet-rationale.md` §7). The game has no field of its own. It reaches
+`simWireToken::kSimFragment`, `c15.r3.b3.e2` from its four versions, then og-sim-net's `ogsimnet::kWireTokenFragment`,
+`ro1.ck2.pl1` from its roster, clock and local-player versions (`OGSimNet-rationale.md` §7). The game has no field of its own. It reaches
 og-sim-net only through `UEBrawlerNetConfig.h`, its binding to og-sim-net, which carries that fragment as
-`UEBrawlerNetConfig::kSimNetWireTokenFragment`, so `OGBuildIdentityUImpl.cpp` includes neither `SimNetClock.h` nor
-`SimNetRoster.h` directly, and names none of their versions. *Not "at all" (corrected by og-session-runtime task 33):* both
+`UEBrawlerNetConfig::kSimNetWireTokenFragment`, so `OGBuildIdentityUImpl.cpp` includes none of `SimNetClock.h`,
+`SimNetRoster.h` and `SimNetLocalPlayers.h` directly, and names none of their versions. *Not "at all" (corrected by og-session-runtime task 33):* all three
 still reach the translation unit transitively, through `UEBrawlerNetConfig.h` → og-sim-net's `SimNetVersion.h`, which
-includes both to build the fragment (`BrawlerSessionTraitsUImpl.h`, which the file also includes, includes
-`UEBrawlerNetConfig.h` too). The token is still built at compile time from the six constants, so it cannot disagree with the
-compiled codecs, envelope, roster and clock. A `static_assert` beside it pins the whole token to
-`c15.r3.b3.e1.ro1.ck2`: a version bump in any module fails the game's build there until that string and this section
+includes all three to build the fragment (`BrawlerSessionTraitsUImpl.h`, which the file also includes, includes
+`UEBrawlerNetConfig.h` too). The token is still built at compile time from the seven constants, so it cannot disagree with the
+compiled codecs, envelope, roster, clock and local-player body. A `static_assert` beside it pins the whole token to
+`c15.r3.b3.e2.ro1.ck2.pl1`: a version bump in any module fails the game's build there until that string and this section
 are updated, and the module's own test pins its fragment the same way (`SimWireTokenTest.cpp` in og-simulation-tests,
 `SimNetVersionTest.cpp` in og-sim-net's tests). The format and the 32-character buffer are og-simulation's now: its
-test writes the longest token, `c255.r255.b255.e255.ro255.ck255` (31 characters), so a buffer too small for it fails
-the build; those rows were this header's own format `static_assert` before task 21.
+test writes the longest six-field token, `c255.r255.b255.e255.ro255.ck255` (31 characters); those rows were this
+header's own format `static_assert` before task 21. With the seventh field the longest possible token would be 37
+characters, so the buffer holds today's 24, not every token: a bump that grew the token past 32 characters fails this
+file's build where it joins the token (`SimWireToken-rationale.md` §3).
 
 **The check, at login.** The client's `UOGBrawlerLocalPlayer::GetGameLoginOptions` returns the backend option
 of §7, then `?`, then `OGWire=<token>` (`buildIdentityUImpl::wireLoginOption`, key `kWireLoginOptionKey`;
@@ -330,9 +341,9 @@ classifies it with `classifyWireLogin` (`WireLoginVerdict`: `Match`; `Missing` f
 `static_assert`s pin both functions. A refusal logs the same Warning as §7,
 `OGBuildIdentity: refused a login: <reason>`, with the server's token first:
 
-* "Different wire format: this server speaks c15.r3.b3.e1.ro1.ck2, the client c15.r3.b3.e1.ro1." (a build from
-  before og-time-dilation task 2)
-* "Different build: the client reports no wire format, this server speaks c15.r3.b3.e1.ro1.ck2." (a build from
+* "Different wire format: this server speaks c15.r3.b3.e2.ro1.ck2.pl1, the client c15.r3.b3.e1.ro1.ck2." (a build from
+  before og-brawler-bevy task 49)
+* "Different build: the client reports no wire format, this server speaks c15.r3.b3.e2.ro1.ck2.pl1." (a build from
   before this check, or an empty token)
 
 A backend refusal takes precedence: a client of the other backend is told about the backend. The client sees
@@ -362,6 +373,6 @@ knobs existed (og-sim-metres-yup tasks 15 to 23) the two values came from them, 
 which the server refuses as `Missing`. The empty case is detected before FParse::Value is called: that
 function skips whitespace after the `=` (engine Parse.cpp:306-308) and would read the next argument as the
 token. The process logs one Warning at start-up, "OGBuildIdentity: -OGWireTokenOverride: this process
-presents the wire token '<token>' at login instead of c15.r3.b3.e1.ro1.ck2.", and its start line keeps the compiled
+presents the wire token '<token>' at login instead of c15.r3.b3.e2.ro1.ck2.pl1.", and its start line keeps the compiled
 token. The switch is compiled out of Shipping (`#if !UE_BUILD_SHIPPING`). It is read from the command line
 because the login options are built before any console command a test could send to the client.
