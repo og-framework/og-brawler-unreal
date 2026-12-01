@@ -264,8 +264,9 @@ folder, whatever its name (`-PresentationFolder`, og-brawler-bevy task 33) — a
 `Visualization/` directory, so a filename pattern is the available handle there; `*UEHUD*` is there
 because the UE half's only screen-space drawing surface does not carry `Visualization` in its
 name, and the last four globs (og-brawler-bevy task 33) match presentation file names (a glob
-matches a file's name, never its folder). 34 files today (task 34 added og-brawler's
-`Presentation/HumanoidTessellation.h` and `Presentation/BrawlerModel.h`), all printed on every run.
+matches a file's name, never its folder). 36 files today (task 34 added og-brawler's
+`Presentation/HumanoidTessellation.h` and `Presentation/BrawlerModel.h`, task 35 its `Presentation/VizDrawList.h` and
+`Presentation/BrawlerPresentation.h`), all printed on every run.
 
 > ⚠ **The UE root was added on 2026-08-25.** Before that the lint scanned the
 > og-brawler core alone, so a green run said nothing about any UE-side visualization

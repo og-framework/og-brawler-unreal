@@ -27,6 +27,8 @@ reflected wire surface, ten) and 20b (the relay-host link, five), and the six th
 `UESimulatableOwnerBinding-guards.md` in task 21 (the stage and the RPC tail), and the five that moved there in task 29
 with the registration loop (the role test, the tier absence, the local-prediction test, the spawn order and the delivery
 route); §R names each successor. G-38 was new in task 20b and is retired by og-input-latency task P5-7, which added G-39.
+G-24 and G-25 moved to og-brawler's `BrawlerPresentation-guards.md` (G-01, G-02) with the visualization pass in
+og-brawler-bevy task 35; G-26 stayed, at the line that now reads its switch.
 Each entry has an **opaque,
 stable id**. In the source a single line `// ⛔G-nn  docs/OGBrawlerSimulatableComponent-guards.md` sits
 directly above the statement or declaration where the forbidden edit would be typed. An **absence
@@ -90,35 +92,12 @@ against the registration is not guaranteed.
 
 ---
 
-## G-24 — `hasInputComponent()` is the render echo's local-versus-remote discriminator
-
-**Site:** `const bool hasLiveLocalInput = m_ownerInputCollection != nullptr && m_ownerInputCollection->hasInputComponent();`
-
-**As shipped:**
-> ⛔ hasInputComponent() IS THE LOCAL-vs-REMOTE DISCRIMINATOR -- the host's own pawn is LOCAL.
->
-> ⛔ NOT the registration-time ROLE_AutonomousProxy test: that one excludes the host. §10
-
-**Consequence.** The `ROLE_AutonomousProxy` test (G-04) is false for the listen-server host's own
-pawn — the character this echo exists for.
-
----
-
-## G-25 — a remote proxy's echo reads the relay store's LAST-KNOWN input, not the scheduled read
-
-**Site:** `const std::optional<simulatableBrawler::PlayerInput> vizPlayerInput = simulatableBrawler::selectVisualizationInput(...);`
-
-**As shipped:**
-> REMOTE proxy: the relay store's LAST-KNOWN input, NOT the per-tick scheduled read. §10
-
-**Consequence.** The visualization wants "what is this player doing"; the scheduled read answers
-"which input does tick N run on" and lags by the schedule (rationale §10).
-
----
-
 ## G-26 — the movement debug draw's master switch is read alone, first, every frame
 
-**Site:** `if (OGBrawlerMovementVisualizationCVars::movementVizEnabled)` in `TickComponent`.
+**Site:** `const brawlerPresentation::PresentationOptions vizOptions{OGBrawlerMovementVisualizationCVars::movementVizEnabled, ...};`
+in `TickComponent`, the line that reads the switch into the options it passes `brawlerPresentation::visualizeBrawler`
+(og-brawler-bevy task 35). Until task 35 it sat at `if (OGBrawlerMovementVisualizationCVars::movementVizEnabled)`, the
+gate itself, in `TickComponent`.
 
 **As shipped (at the cvar's namespace and at this call site):**
 > ⛔ DEFAULT 0, AND OFF MUST COST ONE BOOL READ. ... the gate at the call site is a plain early-out
@@ -131,6 +110,10 @@ pawn — the character this echo exists for.
 **Consequence.** A cached read defeats the point of a viz cvar (a tuner types it mid-session); a
 conjunct behind a slice fetch makes "off" cost a walk. The reasoning is also written at
 `brawlerMovementVisualization::visualize` (rationale §10).
+
+**Since task 35 the guard has two sites.** This one keeps the per-frame read: the options are built from the cvar on every
+tick, never cached in a member. The gate itself is og-brawler's (`BrawlerPresentation-guards.md` G-03: a plain early-out
+on `PresentationOptions::movementVisualization`, never a conjunct).
 
 ---
 
@@ -234,6 +217,25 @@ the pair (verified: no script there names `OGSIM_OPTIMIZE_ON`), so this tag is t
 The successors named below are history too: og-input-latency task P5-8 deleted `SimulatableNetSyncComponent-guards.md`
 with `USimulatableNetSyncComponent`, and the binding's net half with its guard G-01; P5-7 retired the binding's G-02 …
 G-06, G-10 and G-11 (`UESimulatableOwnerBinding-guards.md` §R). The entries below describe the code as it stood when each id retired.
+
+### G-24 — RETIRED by og-brawler-bevy task 35 (2026-12-01): moved to og-brawler's `BrawlerPresentation-guards.md` G-01
+
+**Was:** *"`hasInputComponent()` is the render echo's local-versus-remote discriminator"*. Its tag sat in
+`OGBrawlerSimulatableComponent.cpp`, above `const bool hasLiveLocalInput = m_ownerInputCollection != nullptr && m_ownerInputCollection->hasInputComponent();` in `TickComponent`.
+
+**Why it retired.** Its subject moved. Task 35 moved the visualization pass (the six world-space passes, their order,
+gates and early returns) into og-brawler's `brawlerPresentation::visualizeBrawler`, and the guarded statement went with
+it; the input collection is the pass's `localInput` parameter there. **Successor:** `BrawlerPresentation-guards.md`
+G-01, in og-brawler's `OGBrawler/docs/`.
+
+### G-25 — RETIRED by og-brawler-bevy task 35 (2026-12-01): moved to og-brawler's `BrawlerPresentation-guards.md` G-02
+
+**Was:** *"a remote proxy's echo reads the relay store's LAST-KNOWN input, not the scheduled read"*. Its tag sat in
+`OGBrawlerSimulatableComponent.cpp`, above the `selectVisualizationInput` call in `TickComponent`.
+
+**Why it retired.** Its subject moved with the pass, as G-24's. The call now reads
+`session.runtime().getLastRelayedInput(ownKey)` in `brawlerPresentation::visualizeBrawler`. **Successor:**
+`BrawlerPresentation-guards.md` G-02, in og-brawler's `OGBrawler/docs/`.
 
 ### G-09 — RETIRED by og-ue-simulationcomponentandmanagersplit task 20a (2026-10-21): moved to `SimulatableNetSyncComponent-guards.md` G-03
 

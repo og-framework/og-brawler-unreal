@@ -19,6 +19,7 @@
 #include "OGBrawler/DAttackTargetVisualizationTwo.h"
 #include "OGBrawler/DAttackAimVisualization.h"
 #include "OGBrawler/DAttackBlockPredictionVisualization.h"
+#include "OGBrawler/Presentation/BrawlerPresentation.h"
 #include "OGBrawler/SimCharacterId.h"
 #include "OGSimulation/SimulationFrame.h"
 
@@ -86,15 +87,8 @@ private:
 	UOGBrawlerInputCollectionComponent* m_ownerInputCollection = nullptr;
 
 
-	dAttackRadialVisualization::State m_visualizationState;
-	brawlerProjectileVisualization::State m_projectileVisualizationState;
-
 	std::vector<QueryVolumeId> m_targetVisualizationVolumeIds;
-	std::optional<dAttackTargetVisualizationTwo::State> m_attackTargetVisualizationState;
-	
-	std::optional<dAttackAimVisualization::State> m_attackAimVisualizationState;
-
-	std::optional<dAttackBlockPredictionVisualization::State> m_attackBlockPredictionVisualizationState;
+	brawlerPresentation::BrawlerVizStates m_vizStates;
 
 	std::optional<simulatableBrawler::StaticData> m_staticData;
 

@@ -95,7 +95,6 @@ net half describe them as they were.
      ========================================================================= -->
 <!-- lint-external-ref: LiveLink -- ⛔ MUST NOT RESOLVE. F-34-5: the baseline claimed this component ticks behind a LiveLink component and takes a tick prerequisite on one. No such component exists in this project; the day this name resolves, that claim has become true and Sec 2 must be re-checked -->
 <!-- lint-external-ref: LiveLinkComponent -- ⛔ MUST NOT RESOLVE. F-34-8: the argument of the commented-out prerequisite call, deleted with it -->
-<!-- lint-external-ref: getLatestInput -- RETIRED with the correction-input column; zero non-comment occurrences in the tree. It must NOT resolve -->
 <!-- lint-external-ref: SimulationNetSync::collectInputAll -- DEAD OWNER, quoted in Sec 11 as the defect F-34-3 corrected: collectInputAll moved to SimulationInputResolution. The qualified form must NOT resolve -->
 <!-- lint-external-ref: tryRegisterWithManager -- ⛔ FALSE SYMBOL, quoted verbatim in Sec 11 (F-34-9): no such function exists anywhere in the tree. The real ones are tryInitializeWithManager and tryRegisterWithNewFramework -->
 <!-- lint-external-ref: m_simulationStateSyncedBuffer -- ⛔ MUST NOT RESOLVE. F-34-8: a member named only by the deleted dead scratch code; it never existed -->
@@ -415,120 +414,56 @@ and §5.
 
 ---
 
-## §10 The render-side input echo, and the visualization sites
+## §10 The visualization pass — moved to og-brawler (og-brawler-bevy task 35)
 
-`TickComponent` draws only. It resolves the manager for its role, skips if the character is not in
-storage, and runs six visualization passes — radial, aim, projectile, movement (cvar-gated), target and
-block-prediction — then the input-history poll. (This line said "five" before task 25's re-count.)
+`TickComponent` draws only. It finds the manager for its role, then makes one call, og-brawler's
+`brawlerPresentation::visualizeBrawler`, with this component's session, its character's storage key, its input collection,
+its static data, its visualization states (`m_vizStates`), a `DAttackRendererFunctorUImpl` and a `LoggingFunctorUImpl`
+for this frame, the options read from two cvars, and `DeltaTime`. The pass runs the six world-space visualizations,
+radial, aim, projectile, movement (cvar-gated), target and block-prediction, with the order, gates and early returns they
+had here; then this component runs the input-history poll, below.
 
-**The fallbacks are og-simulation axes (og-sim-metres-yup task 8).** `buildAimDirection()` returns the aim in
-og-simulation axes, which is what the visualizations take. With no input collection the aim falls back to
-`simFrame::kForward`, and so does `tmpAimInput` before the input component is bound; the move direction falls back to
-`simFrame::kRight`. They are the og-simulation spellings of the UE +X and +Y literals they replaced: Unreal's forward
-and right, `(0, 0, −1)` and `(1, 0, 0)` in the Y-up frame. (The `moveDirectionWorld` local has no reader in `TickComponent`.)
+**The account of the pass moved with it**, re-checked: og-brawler's `BrawlerPresentation-rationale.md` (in
+`Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/docs/`) §1 (what moved, and the lookups that became
+parameters), §3 (the order), §4 (the render-side input echo: one source per frame, `hasInputComponent()` as the
+local-versus-remote discriminator, the relay store's last-known input for a remote character, continuous fields only, no
+tier consult, the listen-server note) and §5 (the display snapshot). Its guards G-01 and G-02 are this file's former G-24
+and G-25. Two statements this section made did not survive the check: the move-direction fallback `simFrame::kRight`
+belonged to a local nothing read (deleted with the move), and "the host is exactly the character this echo was added to
+cover" no longer describes Unreal, where no authority draws since og-session-runtime task 14 (§24).
 
-**One input source, resolved once per render frame.** `vizPlayerInput` is computed once and shared by
-every input-carrying visualization site, so the aim indicator and the block-prediction wedge can
-never render two different samples of the same frame.
-
-**`hasInputComponent()` is the local-versus-remote discriminator.** It is true for a pure client's
-autonomous proxy **and** for the listen-server host's own pawn, and false for every simulated proxy —
-because the bindings it reports are installed by `setupBindings`, reached only from
-`AOGBrawlerUECharacter::SetupPlayerInputComponent`, which the engine calls only for a
-locally-controlled pawn. The registration-
-time `ROLE_AutonomousProxy` test (§4) is deliberately **not** reused here: that one excludes the
-host, and the host is exactly the character this echo was added to cover.
-
-- **Local character:** sample live, at this render frame's rate.
-- **Remote simulated proxy:** the relay store's **last-known** relayed input — the same character's
-  real input as relayed by the authority, and the source the simulation's own proxy prediction
-  resolves from. It is deliberately *not* the per-tick scheduled read: the visualization wants "what
-  is this player doing", not "which input does tick N run on". This used to read the correction
-  cache's input column through the session's reconciliation door, editReconciliation().getLatestInput(...)
-  (the door og-input-latency task P5-16 deleted), roughly one round-trip behind; the relayed value is fresher by about the return leg, and both that column and
-  `getLatestInput` itself have since been retired outright.
-
-⚠ **The listen-server fallback holds, but the stated reason for it was wrong** (§11, F-34-1). The
-accessor does answer nothing on the authority, so the host's pawn takes the live-sample path and
-nothing depends on the remote read. But it is **not** because the authority allocates no relay store:
-the authority registration facade calls `SimulationNetSync::registerPredictionOwner` with a null
-provider, which takes the provider-absent branch and **does** allocate one for every character. The
-store is simply never written there — the ring notification is client-only and the attach-time replay
-sees a never-written ring — so `findLatest()` is invalid and the accessor answers nothing because the
-store is **cold**, not because it is absent. Since og-session-runtime task 14 no authority draws: a listen server starts
-no session, and a dedicated server has no game-thread viz world (§24).
-
-**The echoed value carries continuous fields only.** Every discrete field is pinned neutral by
-`simulatableBrawler::makeVisualizationPlayerInput`, so an attack or a Hadouken edge structurally cannot render-echo. It is
-cosmetic: never fed to the simulation, the input bundle og-sim-net sends, or a cache.
-
-**No tier consult.** Muting the echo on a degraded connection tier is a separate, optional change and
-is not wired here.
-
-**The block-prediction pass has no local-player gate on *whether* it draws** — it draws for every
-character. Only the input source splits, and that decision was already made in `vizPlayerInput`. A
-remote proxy with nothing relayed yet is skipped for that frame, which is the pre-existing behaviour
-the nullopt contract preserves.
-
-**The projectile pass** takes its current tick and delta from the **same** clock the simulation uses —
-the prediction step on a client, the server simulation step on the authority — so the residual-
-lifetime arithmetic lines up with the simulation's own pruning.
-
-
-### The movement draw and the input-history poll
-
-*Moved from `TickComponent` (task 25).*
-
-**The movement draw reads a sim-tick snapshot on the render clock.** `attackSimAllState` is
-`getVizState()` — the whole-`AllState` copy `updateVisualizationAll` takes in the session's
-`UESimulationSession::onPostPhysics` (`onPostPhysicsStep` until og-session-runtime task 31; the manager actor's `OnPostPhysicsStep` until
-og-ue-simulationcomponentandmanagersplit task 27a), once per game frame at the end of physics, in both
-physics backends. So every drawn `State` / `DerivedState` value is the newest tick the copy saw: a
-frame that ran several ticks shows only the last, a client that steps on a worker can lag the frame,
-and a render frame above 60 Hz redraws the same tick's values; `StaticData` is authored once per
-session. (Until og-simulationscheduler-withjolt task 18 this paragraph said "once per completed sim
-tick" and "stale by up to one 60 Hz tick"; neither held.) The State and DerivedState halves come from the **same** copy, so the probe reading
-and the body pose describe one tick and can be combined — which the servo-error arithmetic in
-`BrawlerMovementVisualization.h` rests on. The call is a pure reader: every argument is a `const&`.
-
-**In the Jolt configuration the copy's attached bodies carry the rendered pose** (og-simulationscheduler-withjolt
-task 19). Right after the copy, the presenter's `updateVisualization_GameThread` (og-simulation's `TickDriverPresenter`,
-called through the manager's Jolt backend) writes the
-render interpolation's pose (two steps behind the host time, the pose the capsule is moved to) into the
-copy's body states of every declaration except the root: the radial weapon axis, the guard and the
-projectile pool. So the weapon, guard and projectile passes draw where the rendered character is, not
-one or two steps ahead of it. The root (movement) body is left at the newest tick on purpose: the visible
-character is the capsule and its mesh, which the render sync already moved, and this movement draw's
-outline is documented as the simulation's belief, built from a body pose and a probe reading of the same
-tick. Every other `State` and `DerivedState` value in the copy stays the newest tick's. In the former Chaos
-configuration (removed by og-session-runtime tasks 3–6) the copy was unchanged.
+### What stays here: the cvars, and the input-history poll
 
 **The movement cvar is read per frame, deliberately (guard G-26).** Task 16 made `StaticData` cvars
 read once, at construction, so a tunable cannot move under a running session and put two peers on
 different numbers. A viz cvar is the opposite case: it feeds nothing simulated, and its value is that a
-tuner can type `OGBrawler.Viz.Movement 1` mid-session and see the next frame change. The draw is ~60
-debug-line calls per character per frame, so off must cost one bool read. The same reasoning is written
-at `brawlerMovementVisualization::visualize` and in `ScoreboardDisplay-rationale.md` §4.
+tuner can type `OGBrawler.Viz.Movement 1` mid-session and see the next frame change. So `TickComponent` builds the pass's
+`PresentationOptions` from `OGBrawler.Viz.Movement` and `DAttackTargetVisualization.legacyEnemyRangeArcsEnabled` on
+every tick, and the pass's gate on the option is a plain early-out (og-brawler's `BrawlerPresentation-guards.md` G-03).
+The movement draw is the pass's largest, so off must cost one bool read (the shipped text said ~60 debug-line calls per
+character per frame; og-brawler-tests' `PresentationDrawListTest.cpp` records about 80 draw calls for a standing brawler). The
+same reasoning is written at `brawlerMovementVisualization::visualize` and in `ScoreboardDisplay-rationale.md` §4. The
+facing rule (`BrawlerPresentation-rationale.md` §6) is passed as `brawlerPresentation::kDefaultFacingRule`, the legacy
+forward facing: Unreal draws a remote character as it did. The legacy per-enemy range arcs
+(`DAttackTargetVisualization.legacyEnemyRangeArcsEnabled`) are off by default; the block-prediction pass is the primary
+view and the arcs remain for A/B comparison. The target and block-prediction states share one query-volume list,
+`m_targetVisualizationVolumeIds`, which `initializeWithManager` registers (§24).
 
-**The input-history poll is the display's only feed.** The rings are keyed per character id, so a
+**The input-history poll is the display's only feed.** It reads three things the pass returns
+(`brawlerPresentation::VisualizedFrame`): the display state the pass drew (the poll's machine state comes from it), the
+visualization input the pass selected, and the snapshot's tick. When the pass drew nothing (no viz world, or no display
+state for the character), `TickComponent` returns before the poll, as it did. The rings are keyed per character id, so a
 couch sibling gets its own the moment anything polls it. The **lanes** are polled for every registered
 character (each component runs the block for itself, exactly once, guard G-30), and the display picks
 which to draw at draw time — binding the feed to the selection is what once made a remote proxy's
 corrections invisible. The **row** poll keeps its gate (G-29): its source is this client's own capture
-line, which a remote proxy does not have. The machine state comes off the same `attackSimState` the
-block-prediction pass reads; there is no per-tick machine-state history, so a missed tick stays a hole
+line, which a remote proxy does not have. There is no per-tick machine-state history, so a missed tick stays a hole
 and is never back-filled. Each lanes ledger is bounded at `kTickLaneCapacity` (240 ticks). The poll is a
 render-rate game-thread read of a physics-written capture line — the accepted tear argued in
 `OGBrawlerSimulationManager-rationale.md`'s CROSSING table. Nothing decides on it.
 
-**The aim and block-prediction passes** both consume the shared `vizPlayerInput`; a remote proxy with
-nothing relayed yet is skipped for that frame. The block-prediction pass shares the target pass's
-query-volume list (`m_targetVisualizationVolumeIds`). The legacy per-enemy range arcs
-(`DAttackTargetVisualization.legacyEnemyRangeArcsEnabled`) are off by default; the block-prediction
-pass is the primary view and the arcs remain for A/B comparison.
-
-**`selectVisualizationInput`'s echo carries continuous fields only** (§10); **no tier consult** is wired
-here — muting on a degraded tier is a separate, optional change.
+The poll stays in Unreal because it feeds a screen-space HUD, which research R2 §6.4 leaves here until a screen-space
+draw list exists.
 
 ### The visualization adapters come from the manager, through three backend-neutral members
 
@@ -548,6 +483,9 @@ tasks 3–6) the members returned the Chaos query adapter and the game-thread re
 parameters this file used to build itself (simple collision, the owner ignored). `registerVizVolume` returns an optional
 volume id, which is empty while the Jolt slot acquire waits (§3). The visualizers are templates over the adapter types, so the
 calls compile against the pair the configuration's `EngineTraits` names.
+Since og-brawler-bevy task 35 the calls are made by og-brawler's `brawlerPresentation::visualizeBrawler`, on this
+component's session and where `TickComponent` made them, as often (`BrawlerPresentation-rationale.md` §2: the Jolt
+accessors count their calls into the shadow-world diagnostics).
 
 In the Jolt configuration the two accessors return the game-thread shadow world's adapters on a client, which
 steps on a worker, where the step's own world may be queried only by the step or under the world
@@ -1129,3 +1067,22 @@ task 14 (false while the loop ran before, and in a world without a session since
 On a client with a session `hasGameThreadVizWorld()` is true and both paths run as before. Until og-session-runtime task 14 it
 was true on listen servers and an inline dedicated server too; those start no session since (`UESimulationSession-rationale.md`
 §23).
+
+## §25 The visualization pass moves to og-brawler (og-brawler-bevy task 35, 2026-12-01)
+
+Research R2 (§4, §8.2 P3) moves the brawler's presentation into og-brawler, so that Unreal and the Bevy host draw the same
+thing from one function. Task 35 moved this component's visualization pass, `TickComponent`'s lines 289-424 at commit
+e125dc6, into og-brawler's `brawlerPresentation::visualizeBrawler` (`OGBrawler/Presentation/BrawlerPresentation.h`).
+
+- **What changed here.** `TickComponent` keeps the manager lookup, makes the one call (§10) and keeps the input-history
+  poll. The five visualization-state members became one `brawlerPresentation::BrawlerVizStates` (`m_vizStates`), filled
+  in `initializeWithManager` in the same order. The viz-world gate of §24 and the display-state gate of §23 are the
+  pass's first two lines now; `TickComponent` returns when the pass reports that it drew nothing.
+- **Why Unreal draws the same.** The functor is unchanged and receives the same calls in the same order: 110 of the 114
+  moved code lines are verbatim (`BrawlerPresentation-rationale.md` §1 lists the four that are not, none of which draws),
+  og-brawler-tests runs a copy of the pre-move sequence against the moved pass over 117 scenarios and requires
+  bit-identical call streams, and the pass calls the session's doors where and as often as this file did.
+- **The tick group** is unchanged (`TG_DuringPhysics`, §2): the pass runs inside `TickComponent`, at the same point of the
+  frame. Task 62's order check is the planned evidence.
+- **The guards.** G-24 and G-25 moved with their statements (§R of the guards file); G-26 stayed, at the line that reads
+  the cvar into the options. §23 and §24 describe the gates as they were added; their checks are now the pass's.
