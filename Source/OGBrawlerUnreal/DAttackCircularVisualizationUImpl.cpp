@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
+// docs/DAttackCircularVisualizationUImpl-rationale.md
 
 #include "DAttackCircularVisualizationUImpl.h"
+#include "OGBrawlerUnreal/VizPaletteUImpl.h"
 #include "OGSimulationUnreal/UEFrameConversion.h"
 #include "DrawDebugHelpers.h"
 
@@ -8,42 +10,7 @@ namespace
 {
 	FColor idToColor(unsigned int id)
 	{
-		switch (id)
-		{
-		case 0:
-			return FColor::Red;
-		case 1:
-			return FColor::Green;
-		case 2:
-			return FColor::Blue;
-		case 3:
-			return FColor::Yellow;
-		case 4:
-			return FColor::Cyan;
-		case 5:
-			return FColor::Magenta;
-		case 6:
-			return FColor::Orange;
-		case 7:
-			return FColor::Purple;
-		case 8:
-			return FColor::Turquoise;
-		case 9:
-			return FColor::Emerald;
-		case 10:
-			return FColor::Silver;
-		case 11:
-			return FColor::Silver;
-		case 12:
-			return FColor::White;
-		case 13:
-			return FColor::Black;
-		case 14:
-			// Amber: channel midpoint of Orange (243,156,18) and Yellow (255,255,0).
-			return FColor(249, 205, 9);
-		default:
-			return FColor::Black;
-		}
+		return vizPaletteUImpl::vizColor(id);
 	}
 }
 
@@ -85,19 +52,11 @@ void DAttackRendererFunctorUImpl::drawTriangle(glm::vec3 one, glm::vec3 two, glm
 
 void DAttackRendererFunctorUImpl::drawPoint(glm::vec3 point) const
 {
-	// Hit-indicator: 50 cm red sphere on the hit position. Previously this used
-	// DrawDebugPoint with size 50, which UE renders as a large red square at that size.
 	DrawDebugSphere(m_world, ueFrame::vectorToUe(point), 50.f, 16, FColor::Red, false, 0.5f, 0);
 }
 
 void DAttackRendererFunctorUImpl::drawSphere(glm::vec3 position, float radius, unsigned int colorId, float lifetime) const
 {
-	// Default lifetime = -1.f → single-frame draw (UE convention for "this frame only").
-	// The visualization is re-invoked every frame from OGBrawlerSimulatableComponent::TickComponent,
-	// so a multi-frame persistence on a moving sphere (e.g. the GuardFlinch indicator
-	// following the character through the flinch duration) leaves a trail. Callers that
-	// know the sphere position is static for the duration can pass a positive lifetime to
-	// keep the sphere visible after the underlying data has been cleared.
 	DrawDebugSphere(m_world, ueFrame::vectorToUe(position), static_cast<float>(ueFrame::lengthToUe(radius)), 16,
 		idToColor(colorId), false, lifetime, 0);
 }

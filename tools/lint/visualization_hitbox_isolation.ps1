@@ -91,6 +91,13 @@
     ⚠ `pwsh -File` cannot pass an ARRAY — `-VisualizationRoot A B` is a binding
     error (PositionalBinding is off), not two roots.
 
+.PARAMETER PresentationFolder
+    One or more directories, relative to RepoRoot, whose EVERY .h and .cpp file is scanned
+    (recursively), whatever its name, in addition to the files the globs select. The default is
+    og-brawler's presentation layer, `OGBrawler/Presentation/`. Like a root, every configured folder must
+    exist and hold at least one file. Over a scratch tree, pass the scratch folder (or `@()` under
+    `-Command` for none).
+
 .PARAMETER FilePattern
     One or more filename globs identifying visualization translation units. See the
     SCOPE note in the file-collection section below for why each default is what it
@@ -115,7 +122,9 @@ param(
         'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler',
         'Source/OGBrawlerUnreal'
     ),
-    [string[]]$FilePattern = @('*Visualization*', '*UEHUD*')
+    [string[]]$FilePattern = @('*Visualization*', '*UEHUD*', '*Presentation*', 'VizDrawList*', 'VizPalette*',
+        'HumanoidTessellation*'),
+    [string[]]$PresentationFolder = @('Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/Presentation')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -224,6 +233,14 @@ if ($VisualizationRoot.Count -eq 0) {
     exit 2
 }
 
+foreach ($folder in $PresentationFolder) {
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $folder) -PathType Container)) {
+        Write-Host "Visualization isolation lint: FAILED - presentation folder not found at $folder (path moved?)."
+        Write-Host 'Update -PresentationFolder, or the default in this script, in the same change that moves the folder.'
+        exit 2
+    }
+}
+
 foreach ($root in $VisualizationRoot) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $root))) {
         Write-Host "Visualization isolation lint: FAILED - visualization root not found at $root (path moved?)."
@@ -252,8 +269,18 @@ foreach ($root in $VisualizationRoot) {
 # have covered the ring store and the debug-draw helper while leaving the file that
 # actually draws unscanned - the same shape of gap this root list exists to close.
 #
+# `*Presentation*`, `VizDrawList*`, `VizPalette*` and `HumanoidTessellation*` (og-brawler-bevy task 33)
+# because og-brawler's presentation layer (`OGBrawler/Presentation/`: the palette, the humanoid mesh,
+# the draw list every visualization will draw into, and the brawler's presentation pass) and
+# Unreal's `VizPaletteUImpl.h` carry no `Visualization` in their names either.
+#
+# PRESENTATION FOLDER (og-brawler-bevy task 33, review F1): name globs match the LEAF file name only,
+# so a presentation file named otherwise (task 34's `Presentation/BrawlerModel.h`) slipped past all
+# of them. Every .h/.cpp under -PresentationFolder is therefore scanned whatever its name.
+#
 # CONTRACT: a new presentation translation unit is covered iff its filename matches
-# a glob here. Name it `*Visualization*`, or add its glob in the same change.
+# a glob here, or it lives under a -PresentationFolder. Put it in `OGBrawler/Presentation/`, name it
+# `*Visualization*`, or add its glob in the same change.
 #
 # ROOT SET: `og-brawler`'s core holds the engine-free visualization free functions;
 # `Source/OGBrawlerUnreal` holds the UE-side units that render them. Scanning only
@@ -283,6 +310,20 @@ foreach ($root in $VisualizationRoot) {
     }
 
     foreach ($f in $rootFiles) {
+        if ($seen.Add($f.FullName)) { $files.Add($f) }
+    }
+}
+
+foreach ($folder in $PresentationFolder) {
+    $folderFiles = @(Get-ChildItem -Path (Join-Path $RepoRoot $folder) -File -Include '*.h', '*.cpp' -Recurse | Sort-Object FullName)
+
+    if ($folderFiles.Count -eq 0) {
+        Write-Host ("Visualization isolation lint: FAILED - no .h or .cpp file under the presentation folder {0}." -f $folder)
+        Write-Host 'A configured folder holding nothing would pass vacuously, so this is treated as a configuration error.'
+        exit 2
+    }
+
+    foreach ($f in $folderFiles) {
         if ($seen.Add($f.FullName)) { $files.Add($f) }
     }
 }

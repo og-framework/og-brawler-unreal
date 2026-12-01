@@ -50,6 +50,7 @@ param(
         'Plugins/OGSimulation/Source/OGSimulation/og-simulation/OGSimulation/RenderInterpolation.h',
         'Plugins/OGSimulation/Source/OGSimulation/og-simulation/og-tickdriver/OGTickDriver/TickDriverPresenter.h',
         'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/*Visualization*.h',
+        'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/Presentation/HumanoidTessellation.h',
         'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/DAttackCamera.h',
         'Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/DAttackCamera.cpp'
     )

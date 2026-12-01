@@ -445,7 +445,8 @@ proxy's id, and so its colour, would never arrive.
 > stated rather than assumed because the counter must never advance twice.
 
 **Why it retired.** The file-scope counter `gNextBrawlerColorIndex` and the branch are gone, and
-nothing counts any more. `paletteIndexFor` is a pure function of the sim id, with `static_assert`s on
+nothing counts any more. `vizPalette::tintIndexFor` (this file's paletteIndexFor until og-brawler-bevy task 33)
+is a pure function of the sim id, with `static_assert`s on
 ids 1, 10 and 11. The id itself is allocated once, on the authority (`SimCharacterId-guards.md`
 G-01). A client cannot diverge from the authority, because both compute from the same replicated
 byte.

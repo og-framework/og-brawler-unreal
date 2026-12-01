@@ -255,13 +255,17 @@ calculation* (`risks_and_plan.md` R-UE1; proposal §7.4).
 pwsh tools/lint/visualization_hitbox_isolation.ps1
 ```
 
-It globs `*Visualization*` and `*UEHUD*` (`.h|.cpp`) under **two** roots —
+It globs `*Visualization*`, `*UEHUD*`, `*Presentation*`, `VizDrawList*`, `VizPalette*` and
+`HumanoidTessellation*` (`.h|.cpp`) under **two** roots —
 `Plugins/OGBrawler/Source/OGBrawler/og-brawler/OGBrawler/` and
-`Source/OGBrawlerUnreal/` — and fails on any `#include` of a hitbox-**resolution**
-header. Neither root isolates its visualization units in a `Visualization/`
-directory, so a filename pattern is the available handle; `*UEHUD*` is there because
-the UE half's only screen-space drawing surface does not carry `Visualization` in its
-name. 23 files today, all printed on every run.
+`Source/OGBrawlerUnreal/` — plus every `.h|.cpp` under og-brawler's `OGBrawler/Presentation/`
+folder, whatever its name (`-PresentationFolder`, og-brawler-bevy task 33) — and fails on any
+`#include` of a hitbox-**resolution** header. Neither root isolates its visualization units in a
+`Visualization/` directory, so a filename pattern is the available handle there; `*UEHUD*` is there
+because the UE half's only screen-space drawing surface does not carry `Visualization` in its
+name, and the last four globs (og-brawler-bevy task 33) match presentation file names (a glob
+matches a file's name, never its folder). 34 files today (task 34 added og-brawler's
+`Presentation/HumanoidTessellation.h` and `Presentation/BrawlerModel.h`), all printed on every run.
 
 > ⚠ **The UE root was added on 2026-08-25.** Before that the lint scanned the
 > og-brawler core alone, so a green run said nothing about any UE-side visualization
@@ -269,7 +273,8 @@ name. 23 files today, all printed on every run.
 > exist **and match at least one file**; a root that matches nothing is exit 2, not a
 > quiet pass.
 
-Both parameters are arrays. `pwsh -File` cannot pass one: use
+All three parameters (`-VisualizationRoot`, `-FilePattern`, `-PresentationFolder`) are arrays.
+`pwsh -File` cannot pass several values: use
 `pwsh -Command "& ./tools/lint/visualization_hitbox_isolation.ps1 -VisualizationRoot A,B"`
 for several roots; a single root over a scratch tree works under `-File` as before.
 

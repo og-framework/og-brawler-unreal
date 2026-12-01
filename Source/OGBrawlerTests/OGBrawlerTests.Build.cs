@@ -24,6 +24,8 @@ public class OGBrawlerTests : TestModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "Core", "OGSimulation", "OGSimulationJolt", "OGBrawler", "OGNet", "OGSimulationNet" });
 
+		PrivateIncludePaths.Add(Path.Combine(ModuleDirectory, ".."));
+
 		// Epic's bundled Catch2 v3.4.0 header
 		PublicSystemIncludePaths.Add(Path.Combine(
 			Target.UEThirdPartySourceDirectory, "Catch2", "v3.4.0", "extras"));

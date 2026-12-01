@@ -1,5 +1,6 @@
 #pragma once
 // SPDX-License-Identifier: BUSL-1.1
+// docs/HumanoidMeshBuilder-rationale.md
 
 #include "CoreMinimal.h"
 #include "ProceduralMeshComponent/Public/ProceduralMeshComponent.h"

@@ -20,6 +20,7 @@
 #include "OGBrawlerUnreal/DAttackCircleUImplementation.h"
 #include "OGBrawlerUnreal/HumanoidMeshBuilder.h"
 #include "OGBrawlerUnreal/SharedIsometricCameraActor.h"
+#include "OGBrawlerUnreal/VizPaletteUImpl.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -30,7 +31,6 @@
 #include "OGBrawler/DAttackRadialSequence.h"
 #include "OGBrawler/DAttackRadialSimulation.h"
 #include "OGBrawler/DAttackMachineSimulationRuntimeTweakables.h"
-#include "OGBrawler/BrawlerScoreboardVisualization.h"
 #include "OGSimulation/DMathUtil.h"
 #include "OGSimulation/BodySlotOccupancy.h"
 #include "glm/mat4x4.hpp"
@@ -294,53 +294,9 @@ void AOGBrawlerUECharacter::BeginPlay()
 	InputCollection->addInputMappingContextForController(Controller);
 }
 
-namespace
-{
-	const FLinearColor kBrawlerPalette[] = {
-		FLinearColor(0.90f, 0.20f, 0.20f),
-		FLinearColor(0.20f, 0.45f, 0.95f),
-		FLinearColor(0.95f, 0.75f, 0.10f),
-		FLinearColor(0.20f, 0.75f, 0.35f),
-		FLinearColor(0.70f, 0.30f, 0.85f),
-		FLinearColor(0.15f, 0.80f, 0.80f),
-		FLinearColor(0.95f, 0.50f, 0.15f),
-		FLinearColor(0.95f, 0.45f, 0.70f),
-		FLinearColor(0.55f, 0.75f, 0.20f),
-		FLinearColor(0.45f, 0.35f, 0.75f),
-	};
-	constexpr int32 kBrawlerPaletteCount = UE_ARRAY_COUNT(kBrawlerPalette);
-
-	static_assert(
-		kBrawlerPaletteCount
-			>= static_cast<int32>(brawlerScoreboardVisualization::kScoreboardMaxRows),
-		"the brawler palette must carry at least one distinct tint per drawable scoreboard "
-		"row, or two rows of the ring-out scoreboard can show the same swatch");
-
-	constexpr int32 paletteIndexFor(SimCharacterId id)
-	{
-		return static_cast<int32>((toStorageKey(id) - 1u) % static_cast<unsigned int>(kBrawlerPaletteCount));
-	}
-
-	static_assert(paletteIndexFor(static_cast<SimCharacterId>(1u)) == 0,
-		"sim id 1, the first character the authority registers, wears palette entry 0. Was the possession counter "
-		"gNextBrawlerColorIndex, whose first value 0 gave the first possessed brawler entry 0.");
-	static_assert(paletteIndexFor(static_cast<SimCharacterId>(10u)) == 9,
-		"sim id 10 wears the 10-entry palette's last entry, 9: the colour is (id - 1) mod kBrawlerPaletteCount, "
-		"derived on every peer from the replicated sim id. Was the replicated BrawlerColor property.");
-	static_assert(paletteIndexFor(static_cast<SimCharacterId>(11u)) == 0,
-		"sim id 11 wraps to entry 0 of the 10-entry palette, the tint of id 1. Was the counter's "
-		"'% kBrawlerPaletteCount' wrap in PossessedBy.");
-}
-
 FLinearColor AOGBrawlerUECharacter::GetBrawlerColor() const
 {
-	const SimCharacterId id = GetSimCharacterId();
-	if (id == SimCharacterId::None)
-		return FLinearColor::White;
-	checkf(id != SimCharacterId::None,
-		TEXT("GetBrawlerColor: paletteIndexFor has no entry for SimCharacterId::None (0 - 1 wraps to a real ")
-		TEXT("palette entry), so a character without an id must take the White branch above, never this call."));
-	return kBrawlerPalette[paletteIndexFor(id)];
+	return vizPaletteUImpl::brawlerColor(GetSimCharacterId());
 }
 
 void AOGBrawlerUECharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

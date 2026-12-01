@@ -237,9 +237,9 @@ table and the poll sweep are headers in og-brawler rather than methods on the HU
 the pure headers are named `*Visualization*` **on purpose**: that is the filename glob
 `visualization_hitbox_isolation.ps1` scans.
 
-That gap is now closed: the lint takes two roots and two globs — `*Visualization*` and
-`*UEHUD*` — so the `Source/OGBrawlerUnreal` files in the table above are scanned too, 25
-files in all. ⛔ It still sees DIRECT includes only, so a transitive reach through
+That gap is now closed: the lint takes two roots, and its globs include `*Visualization*` and
+`*UEHUD*`, so the `Source/OGBrawlerUnreal` files in the table above are scanned too (25 files
+in all when this was written; the run prints the current set). ⛔ It still sees DIRECT includes only, so a transitive reach through
 `OGBrawlerSimulationManager.h` is structurally invisible to it and is ruled on in
 `VISUALIZATION_DISCIPLINE.md` §4.1 instead.
 

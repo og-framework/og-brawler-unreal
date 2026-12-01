@@ -334,14 +334,16 @@ Since og-input-latency P7-4 the tint is first applied when the sim id is known, 
 
 ## 5. Brawler colour — derived from the sim id on every peer (og-input-latency P7-4)
 
-A brawler's tint is `kBrawlerPalette[paletteIndexFor(id)]` for its `SimCharacterId`, where
-`paletteIndexFor` returns `(toStorageKey(id) - 1) % kBrawlerPaletteCount`. `GetBrawlerColor()`
+A brawler's tint is `vizPalette::kBrawlerPalette[vizPalette::tintIndexFor(id)]` for its `SimCharacterId`,
+where `tintIndexFor` returns `(toStorageKey(id) - 1) % kBrawlerPaletteCount`. The palette, `tintIndexFor` and
+their `static_assert`s live in og-brawler's `Presentation/VizPalette.h` since og-brawler-bevy task 33; before
+that they were in this file, with `tintIndexFor` named paletteIndexFor. `GetBrawlerColor()`
 computes it on every peer from the replicated `SimCharacterIdValue`. Nothing about the colour
 replicates: the engine lane carries only the 1 B id it already carried. The `FLinearColor`
 property this replaced was four floats, 16 B per pawn. While the id is `SimCharacterId::None` the tint is
 `FLinearColor::White`: on the authority before registration assigns the id, on a client before it
-replicates in. A `checkf` at the call keeps `None` out of `paletteIndexFor`, where `0 - 1` would wrap
-to entry 5, a real colour.
+replicates in. `GetBrawlerColor()` forwards to `vizPaletteUImpl::brawlerColor`, which holds that branch, and a
+`checkf` after the branch keeps `None` out of `tintIndexFor`, where `0 - 1` would wrap to entry 5, a real colour.
 
 `ApplyBrawlerColor()` reads `GetBrawlerColor()`, and runs in three places:
 * at the end of `RebuildHumanoidMesh` (G-07), which `PostInitializeComponents` calls. No id exists yet,
@@ -611,8 +613,9 @@ floats (`r`, `g`, `b`): verified.
 the plain `DOREPLIFETIME` no longer hold. `GetBrawlerColor()` derives the tint from the sim id (§5),
 and the colour reaches a client's scoreboard through `SimCharacterIdValue`'s plain registration
 (G-10). The rest stands: the colour is on every peer, it is cosmetic, and the swatch drops the alpha.
-The function is no longer a `FORCEINLINE` member in the header; it is defined in the `.cpp`, beside
-the palette. Its one caller, the scoreboard's gather, needed no edit.
+The function is no longer a `FORCEINLINE` member in the header; it is defined in the `.cpp` (beside
+the palette until og-brawler-bevy task 33 moved the palette to og-brawler, §5). Its one caller outside
+this file, the scoreboard's gather, needed no edit.
 
 `SetAuthoritativeRingoutScore()`:
 

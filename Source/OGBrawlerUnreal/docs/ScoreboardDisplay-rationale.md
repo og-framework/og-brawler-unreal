@@ -482,8 +482,9 @@ beside the tint — an outline, a strike — never a transform applied to it.**
 The palette holds ten hand-picked entries, and `GetBrawlerColor()` gives the brawler with
 sim id n entry (n - 1) mod 10, on every peer (og-input-latency P7-4). ⭐ A `static_assert` at the palette's own declaration
 now pins its cardinality against `kScoreboardMaxRows`, so shrinking it below the number of
-rows the board can draw is a **compile error** — and the compiler is one of only three
-mechanisms that reach a `Source/OGBrawlerUnreal` file at all.
+rows the board can draw is a **compile error**. Since og-brawler-bevy task 33 the palette and that
+`static_assert` live in og-brawler (`vizPalette`, `Presentation/VizPalette.h`), where og-brawler-tests'
+`PresentationPaletteTest.cpp` also pins every entry.
 
 ⚠ **The honest bound is per-registration, not per-concurrent-fighter.** The authority never
 reuses a sim id, so what is guaranteed is "the first ten ids of a session get distinct
