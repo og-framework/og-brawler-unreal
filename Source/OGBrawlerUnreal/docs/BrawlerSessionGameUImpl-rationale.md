@@ -63,9 +63,10 @@ are the plugin's (`UELatencyBudgetDiagnostics-rationale.md` §2, in OGSimulation
 
 **The input-sample time** is `UOGBrawlerInputCollectionComponent`'s `std::atomic<double>` `m_consumedSampledSeconds`: the
 `sampledSeconds` of the input sample the latest `buildPlayerInput` consumed, stored by `buildPlayerInput` (relaxed) on the
-step's thread. That plain `sampledSeconds` is written by `noteInputSampled` (`FPlatformTime::Seconds`) into the staged
-sample as the first statement of `updateGameThreadCache` after the owner check, on the game thread, once per frame, and
-travels with the sample (og-input-latency task P5-15): hop `H1`'s start. It starts at the frame's input refresh, not at the device event: Enhanced Input
+step's thread. That plain `sampledSeconds` is read by `inputSampledStamp` (`FPlatformTime::Seconds`) as the first
+statement of `updateGameThreadCache` after the owner check, on the game thread, once per frame, and passed to og-brawler's
+`stageSample` at the end of the same call, which writes it into the staged sample (og-brawler-bevy task 17a: the stamp is
+a parameter, og-brawler reads no clock); it travels with the sample (og-input-latency task P5-15): hop `H1`'s start. It starts at the frame's input refresh, not at the device event: Enhanced Input
 dispatched the frame's events earlier in the same frame, and the OS queued them up to one frame before that, so the true
 input age is **under**-stated by up to one game frame. It exists only while `OG_LATENCY_BUDGET_DIAGNOSTICS` is 1, as does
 its view `getDiagnostics()`, so `inputSampledSeconds` is declared only then; `inputSampleSource` is a production read and

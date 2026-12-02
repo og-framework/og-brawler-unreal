@@ -210,9 +210,11 @@ Both doors are the session's private members, reached through its friend line fo
 **What `sampleInput()` does.** It walks the session's registered components (`getRegisteredComponentsById()`, the
 session's public, game-thread map), casts each live one's owner to the brawler character and calls its input collection
 component's `publishSample()`. That copies the sample the component staged at the end of `updateGameThreadCache` into the
-component's `TripleBuffer<BrawlerInputSample>` (og-simulation's `Mailbox.h`) and publishes it. The client's input provider,
-`buildPlayerInput`, runs on the step's thread and reads only the latest published sample, never a field the game thread
-writes. The sample and its reasoning are in the component's header (an old-convention file, which keeps its comments).
+mailbox of the og-brawler `BrawlerInputCollection` the component holds, a `TripleBuffer<BrawlerInputSample>` (og-simulation's
+`Mailbox.h`), and publishes it. The client's input provider, `buildPlayerInput`, runs on the step's thread and reads only the
+latest published sample, never a field the game thread writes. The sample, the staging and the mailbox moved into og-brawler
+with og-brawler-bevy task 17a; their reasoning is og-brawler's `BrawlerInputCollection-rationale.md`, and the component's
+part is `OGBrawlerInputCollectionComponent-rationale.md`.
 
 **Why here, first in `startFrame`.** og-simulation's `SimulationTickDriver` calls the hook first in `startFrame`, in
 `Inline` and `FrameBounded`, before the clock read, `beforePump` and the pump (`SimulationTickDriver-rationale.md` §6, in
