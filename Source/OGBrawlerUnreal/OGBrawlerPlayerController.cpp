@@ -15,6 +15,10 @@
 #include "SharedIsometricCameraActor.h"
 #include "JoinScreenUImpl.h"
 #include "OGBrawlerJoinSessionSubsystem.h"
+#include "OGBrawler/Presentation/BrawlerCameraDirector.h"
+
+#include <cstddef>
+#include <optional>
 
 // ⛔G-08  docs/OGBrawlerPlayerController-guards.md
 #if !UE_BUILD_SHIPPING
@@ -323,9 +327,11 @@ AActor* AOGBrawlerPlayerController::computeDesiredViewTarget()
             localBrawlers.Add(*it);
     }
 
-    if (localBrawlers.Num() == 0)
+    const std::optional<brawlerCameraDirector::CameraView> view =
+        brawlerCameraDirector::viewFor(static_cast<std::size_t>(localBrawlers.Num()));
+    if (!view.has_value())
         return nullptr;
-    if (localBrawlers.Num() == 1)
+    if (*view == brawlerCameraDirector::CameraView::Solo)
         return localBrawlers[0];
 
     ASharedIsometricCameraActor* cam = findOrSpawnSharedCamera();
@@ -345,10 +351,9 @@ void AOGBrawlerPlayerController::refreshViewTarget()
         pcm->setSuppressPawnFallback(desired != GetPawn());
     }
 
-    // ⛔G-09  docs/OGBrawlerPlayerController-guards.md
-    if (desired == GetPawn()
-        && Cast<ASharedIsometricCameraActor>(GetViewTarget()) != nullptr
-        && (PlayerCameraManager == nullptr || PlayerCameraManager->PendingViewTarget.Target != desired))
+    if (desired == GetPawn() && brawlerCameraDirector::reseedsSoloCamera(true,
+        Cast<ASharedIsometricCameraActor>(GetViewTarget()) != nullptr,
+        PlayerCameraManager != nullptr && PlayerCameraManager->PendingViewTarget.Target == desired))
     {
         if (AOGBrawlerUECharacter* brawler = Cast<AOGBrawlerUECharacter>(desired))
             brawler->seedCameraBoomAtIsoRotation();

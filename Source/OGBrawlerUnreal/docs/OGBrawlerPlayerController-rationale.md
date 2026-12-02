@@ -39,14 +39,17 @@ in the guards entries and in §3 and §4:
 
 `computeDesiredViewTarget` returns the view target this controller should have now: null when the
 controller is not local or the world has no locally controlled brawler yet; the one local brawler when
-there is one; the shared isometric camera when there are two or more. It counts locally controlled
+there is one; the shared isometric camera when there are two or more (og-brawler's
+`brawlerCameraDirector::viewFor`, since og-brawler-bevy task 48). It counts locally controlled
 `AOGBrawlerUECharacter`s in the world, so on a client it counts the client's own local players, whoever
 they are.
 
 `refreshViewTarget` applies it. It resolves the desired target and returns when there is none (no local
 brawler yet: the next possession hook calls it again). It sets the camera manager's pawn-fallback filter
-(§3), re-seeds the solo camera on the iso-to-solo transition (G-09), and then calls
-`SetViewTargetWithBlend` with `m_viewTargetBlendSeconds` (0.25 s by default).
+(§3), re-seeds the solo camera on the iso-to-solo transition (og-brawler's
+`brawlerCameraDirector::reseedsSoloCamera`, its `BrawlerCameraDirector-guards.md` G-02; this file's G-09 until
+og-brawler-bevy task 48), and then calls `SetViewTargetWithBlend` with `m_viewTargetBlendSeconds`
+(`brawlerCameraDirector::kViewBlendSeconds`, 0.25 s, by default).
 
 **The fan-out.** `fanOutRefreshToSiblings` calls `refreshViewTarget` on every other local controller of
 the same game instance. It runs after this controller's own refresh in `BeginPlayingState`, `OnPossess`,

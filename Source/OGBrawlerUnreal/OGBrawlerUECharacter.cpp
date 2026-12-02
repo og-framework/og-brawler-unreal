@@ -20,6 +20,7 @@
 #include "OGBrawlerUnreal/DAttackCircleUImplementation.h"
 #include "OGBrawlerUnreal/HumanoidMeshBuilder.h"
 #include "OGBrawlerUnreal/SharedIsometricCameraActor.h"
+#include "OGBrawler/Presentation/BrawlerCameraDirector.h"
 #include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
 #include "OGBrawlerUnreal/VizPaletteUImpl.h"
 #include "Materials/Material.h"
@@ -45,7 +46,7 @@ namespace
 {
 	float g_camMouseSens = 1.f;
 	float g_camStickSens = 1.f;
-	bool g_camInvertMouseX = false;
+	bool g_camInvertMouseX = brawlerCameraDirector::kInvertMouseX;
 	bool g_camInvertMouseY = false;
 	bool g_camInvertStickY = false;
 	float g_camPitchMinDeg = dAttackCameraBehaviour::kPitchMinDeg;
@@ -487,13 +488,15 @@ void AOGBrawlerUECharacter::seedCameraBoomAtIsoRotation()
 {
 	const dAttackCameraBehaviour::OrbitCameraSettings settings = orbitCameraSettingsFromCVars();
 	const FRotator isoRotation = ASharedIsometricCameraActor::resolveIsoRotation();
-	m_cameraState = dAttackCameraBehaviour::seedFromUERotation(isoRotation.Pitch, isoRotation.Yaw, settings);
+	const brawlerCameraDirector::SoloSeed seed = brawlerCameraDirector::soloSeed(
+		static_cast<float>(isoRotation.Pitch), static_cast<float>(isoRotation.Yaw), settings);
+	m_cameraState = seed.state;
 #if OG_PRESENTATION_RECORDER
 	if (presentationRecorderUImpl::active())
 		recordSoloCameraSeed(GetWorld(), PrimaryActorTick, toStorageKey(GetSimCharacterId()), isoRotation, settings, m_cameraState);
 #endif
 	m_cameraBoomSeeded = true;
-	applyCameraStateToBoom(dAttackCameraBehaviour::pitchDegFromUEPitchDegrees(isoRotation.Pitch, settings), settings);
+	applyCameraStateToBoom(seed.targetPitchDeg, settings);
 }
 
 void AOGBrawlerUECharacter::applyCameraStateToBoom(
@@ -502,13 +505,12 @@ void AOGBrawlerUECharacter::applyCameraStateToBoom(
 #if OG_PRESENTATION_RECORDER
 	const float recordedFovBefore = FollowCamera->FieldOfView;
 #endif
-	const dAttackCameraBehaviour::WorldView view = dAttackCameraBehaviour::worldView(m_cameraState, settings);
-	const FRotator boomRotation(-view.pitchDeg, view.yawDeg, 0.f);
-	CameraBoom->SetWorldRotation(boomRotation);
-	CameraBoom->TargetArmLength = dAttackCameraBehaviour::boomLength(m_cameraState.pitchDeg, targetPitchDeg, settings);
 	const float aspect = ASharedIsometricCameraActor::viewportAspectRatio();
-	const float renderedFovDeg = dAttackCameraBehaviour::horizontalFovDeg(
-		dAttackCameraBehaviour::fovAtPitch(m_cameraState.pitchDeg, targetPitchDeg, settings), settings.fovAxis, aspect);
+	const brawlerCameraDirector::SoloBoom boom = brawlerCameraDirector::soloBoom(m_cameraState, targetPitchDeg, settings, aspect);
+	const FRotator boomRotation(-boom.view.pitchDeg, boom.view.yawDeg, 0.f);
+	CameraBoom->SetWorldRotation(boomRotation);
+	CameraBoom->TargetArmLength = boom.armLength;
+	const float renderedFovDeg = boom.renderedFovDeg;
 	if (!FMath::IsNearlyEqual(FollowCamera->FieldOfView, renderedFovDeg))
 		FollowCamera->SetFieldOfView(renderedFovDeg);
 #if OG_PRESENTATION_RECORDER
@@ -538,19 +540,17 @@ void AOGBrawlerUECharacter::Tick(float DeltaSeconds)
 	{
 		const dAttackCameraBehaviour::OrbitCameraSettings settings = orbitCameraSettingsFromCVars();
 		const FRotator isoRotation = ASharedIsometricCameraActor::resolveIsoRotation();
-		const float targetPitchDeg = dAttackCameraBehaviour::pitchDegFromUEPitchDegrees(isoRotation.Pitch, settings);
-		const float mouseXSign = g_camInvertMouseX ? -1.f : 1.f;
 		const glm::vec2 aimStick = InputCollection->getAimStick();
 		const std::optional<BrawlerVizGround> ground = BrawlerSimulatable->vizGround();
-		const glm::vec3 groundUp = ground.has_value()
-			? ueNative::toGlm(ueFrame::directionToUe(ground->guardUp))
-			: dAttackCameraBehaviour::kCameraUp;
-		const bool groundSupported = ground.has_value() && ground->supported;
-		const glm::vec3 targetUp = dAttackCameraBehaviour::cameraTargetUp(groundUp, groundSupported);
-		// ⛔G-19  docs/OGBrawlerUECharacter-guards.md
-		const dAttackCameraBehaviour::OrbitCameraInput input{ InputCollection->getBlockLook(),
-			glm::vec2(mouseXSign * lookUnits.x, lookUnits.y), glm::vec2(aimStick.x, -aimStick.y), targetPitchDeg, targetUp,
-			groundUp, groundSupported, dAttackCameraBehaviour::yawDegFromUEYawDegrees(isoRotation.Yaw) };
+		const std::optional<brawlerCameraDirector::SoloGround> soloGround = ground.has_value()
+			? std::optional<brawlerCameraDirector::SoloGround>(brawlerCameraDirector::SoloGround{
+				ueNative::toGlm(ueFrame::directionToUe(ground->guardUp)), ground->supported })
+			: std::nullopt;
+		// ⛔G-23  docs/OGBrawlerUECharacter-guards.md
+		const dAttackCameraBehaviour::OrbitCameraInput input = brawlerCameraDirector::soloCameraInput(
+			brawlerCameraDirector::SoloLookControls{ InputCollection->getBlockLook(), lookUnits, aimStick }, soloGround,
+			static_cast<float>(isoRotation.Pitch), static_cast<float>(isoRotation.Yaw), g_camInvertMouseX, settings);
+		const float targetPitchDeg = input.targetPitchDeg;
 #if OG_PRESENTATION_RECORDER
 		const dAttackCameraBehaviour::OrbitCameraState recordedBefore = m_cameraState;
 #endif
@@ -559,7 +559,7 @@ void AOGBrawlerUECharacter::Tick(float DeltaSeconds)
 		if (presentationRecorderUImpl::active())
 		{
 			recordSoloCameraIntegrate(GetWorld(), PrimaryActorTick, toStorageKey(GetSimCharacterId()), DeltaSeconds, lookUnits,
-				g_camInvertMouseX, aimStick, input.lookHeld, ground, groundUp, isoRotation, settings, input, recordedBefore,
+				g_camInvertMouseX, aimStick, input.lookHeld, ground, input.groundUp, isoRotation, settings, input, recordedBefore,
 				m_cameraState);
 		}
 #endif

@@ -976,7 +976,9 @@ frame up the yaw and pitch are measured about. It builds the input, and writes t
 4. Only for a seeded pawn: the settings are read from the console variables (`orbitCameraSettingsFromCVars`);
    the target is `dAttackCameraBehaviour::pitchDegFromUEPitchDegrees` of the iso pitch, every frame, so a
    live og.iso.pitch change moves the target and not the seed; the ground and the target up are read (below, tasks 21
-   and 21f); the input is built (guard G-19), with the iso yaw from the same `resolveIsoRotation` call;
+   and 21f); the input is built by og-brawler's `brawlerCameraDirector::soloCameraInput` from the raw values (guard
+   G-23; the conversions are its `BrawlerCameraDirector-guards.md` G-01, this file's G-19 until og-brawler-bevy task
+   48), with the iso pitch and yaw from the same `resolveIsoRotation` call;
    `dAttackCameraBehaviour::integrate` returns the next state; `applyCameraStateToBoom` writes it;
    `ASharedIsometricCameraActor::reportCameraSight` prints the sight readout if one of its inputs changed
    (below, og-ground-aligned-attacks task 17).
@@ -993,7 +995,8 @@ frame up the yaw and pitch are measured about. It builds the input, and writes t
   instead of overwriting: the value is a displacement, so every evaluation between two `Tick`s must count.
   With one evaluation per frame, the normal case, nothing changes.
 * The stick is `getAimStick`, the scheme-routed aim stick (user decision): the right stick, or the left
-  stick in AimRelativeSwapped. Its Y is negated (G-19).
+  stick in AimRelativeSwapped. Its Y is negated, inside `soloCameraInput` (og-brawler `BrawlerCameraDirector-guards.md`
+  G-01); this file passes it raw (G-23).
 * The target up (og-ground-aligned-attacks task 21, user request 2026-11-01: look mode corrects its 60° against the
   slope's normal up to 30°, toward world up on steeper ground and in the air). `BrawlerSimulatable->vizGround()`
   reads the guard body's up and the support flag from this character's visualization snapshot
@@ -1021,8 +1024,9 @@ frame up the yaw and pitch are measured about. It builds the input, and writes t
   easing, 15° to 30.1° turns up the slope as before, and the air and steeper ground hold. On this level the iso yaw (0°,
   Unreal +X) is the 30° faces' up-slope heading, so crossing the crease between them does not move the camera.
 
-**The boom.** The constructor calls `SetUsingAbsoluteRotation(true)`. `applyCameraStateToBoom` writes
-`SetWorldRotation(FRotator(-view.pitchDeg, view.yawDeg, 0))` with
+**The boom.** The constructor calls `SetUsingAbsoluteRotation(true)`. `applyCameraStateToBoom` takes the boom values
+from og-brawler's `brawlerCameraDirector::soloBoom` (since og-brawler-bevy task 48; the same calls in the same
+order) and writes `SetWorldRotation(FRotator(-view.pitchDeg, view.yawDeg, 0))` with
 `view = dAttackCameraBehaviour::worldView(m_cameraState, settings)` and `TargetArmLength` from
 `dAttackCameraBehaviour::boomLength`. While the frame up is world up, `worldView` returns the state's yaw and pitch with
 the same bits, so that is the rotator written before og-ground-aligned-attacks task 21. On a followed slope (task 21b)
@@ -1078,7 +1082,8 @@ unchanged, so a resized window takes effect on the next frame.
 
 **The seed.** `seedCameraBoomAtIsoRotation` reads the iso rotation from `ASharedIsometricCameraActor::resolveIsoRotation`
 (the og.iso.pitch / og.iso.yaw console variables when non-zero, else the iso actor's class defaults,
-pitch −60°, yaw 0°), sets the state with `dAttackCameraBehaviour::seedFromUERotation` (whose yaw is
+pitch −60°, yaw 0°, og-brawler's `brawlerCameraDirector::kIsoPitchDeg` / `kIsoYawDeg`), sets the state with
+`dAttackCameraBehaviour::seedFromUERotation` through `brawlerCameraDirector::soloSeed` (whose yaw is
 `dAttackCameraBehaviour::yawDegFromUEYawDegrees`, the conversion `Tick` also gives `isoYawDeg`), sets `m_cameraBoomSeeded`
 and writes the boom at once. The seed's frame up is world up, so a seed and a re-seed (below) start level. The seed clamps the pitch into og.cam.pitchMin / og.cam.pitchMax, so an iso
 pitch outside the limits starts the camera at the nearest limit.
@@ -1268,13 +1273,15 @@ the owner `toStorageKey(GetSimCharacterId())` and `PrimaryActorTick`'s actual ti
 - **`CI`, the step**, after `integrate` and before the boom is applied: `DeltaSeconds`, the raw look units, the
   invert-X flag, the raw aim stick, the block-look flag, the ground as the simulatable reported it (its sim-axes up and
   whether it was supported) and as converted to Unreal axes, the iso rotation, the settings, the `OrbitCameraInput`
-  built from them, and the state before and after. The replay rebuilds the input from the raw values with this file's
-  arithmetic and checks the recorded input, then re-runs `integrate`.
+  built from them, and the state before and after. The replay rebuilds the input from the raw values with
+  `brawlerCameraDirector::soloCameraInput` (this file's arithmetic until og-brawler-bevy task 48) and checks the
+  recorded input, then re-runs `integrate`.
 - **`CB`, the boom**, at the end of `applyCameraStateToBoom`: the target pitch, the viewport aspect, the settings and
   state it used, the boom rotation, the arm length, and the camera's FOV before, as computed and after.
 
 To record the boom rotation and the aspect, `applyCameraStateToBoom` names them (`boomRotation`, `aspect`) instead of
-building them inside the calls; the values and the calls are the same. The state before `integrate` and the FOV before
+building them inside the calls; the values and the calls are the same. Since og-brawler-bevy task 48 the aspect is
+read before `soloBoom` (it needs it), a pure read of the viewport, four statements earlier. The state before `integrate` and the FOV before
 the boom are copied into `recordedBefore` and `recordedFovBefore` under `#if OG_PRESENTATION_RECORDER`.
 
 `Tick` also runs the input script (`tickInputScript`) for the first player controller's character once it is seeded;

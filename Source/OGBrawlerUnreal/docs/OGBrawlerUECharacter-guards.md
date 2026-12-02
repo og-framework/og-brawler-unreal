@@ -281,32 +281,26 @@ and the failing cook are the only detectors, and the cook is the one that fails 
 
 ---
 
-## G-19 — the orbit camera's input: the mouse sum goes in as-is, and the aim stick's Y is negated
+## G-23 — the solo camera's raw inputs go to `soloCameraInput` as read: no frame time, no normalize, no negation
 
-**Site:** the `const dAttackCameraBehaviour::OrbitCameraInput input{ ... }` statement in `Tick`.
+**Site:** the `const dAttackCameraBehaviour::OrbitCameraInput input = brawlerCameraDirector::soloCameraInput(...)`
+statement in `Tick`.
 
-New guard (og-attackstatetransition-cleanup task 9, 2026-10-04). It replaced no comment, so it has no
-`>` block.
+New guard (og-brawler-bevy task 48, 2026-12-02), the Unreal half of G-19 after the input assembly moved to og-brawler.
 
-⛔ **DO NOT MULTIPLY THE MOUSE VALUE BY `DeltaSeconds`, NORMALIZE IT OR THRESHOLD IT, AND DO NOT PASS
-`getAimStick()` WITHOUT NEGATING ITS Y.**
+⛔ **PASS `consumeLookStick()` AND `getAimStick()` UNCHANGED. Do not multiply the mouse value by `DeltaSeconds`,
+normalize or threshold it, and do not negate the aim stick's Y here.**
 
-* **The mouse.** `consumeLookStick` returns the Look action values summed since the previous `Tick`:
-  a displacement, already scaled by the engine's mouse sensitivity. `dAttackCameraBehaviour::integrate`
-  turns it into degrees with no time step (og-brawler `DAttackCamera-guards.md` G-01). A `DeltaSeconds`
-  here makes mouse look depend on the frame rate again, and a normalize or a threshold brings back the
-  dead zone that made slow mouse movement do nothing. The only change allowed here is the sign of x
-  (og.cam.invertMouseX).
-* **The stick.** The input component stores every stick with up as −Y (`onMoveStick`, `onAim`, and
-  the comment on `getAimStick` in `OGBrawlerInputCollectionComponent.h`). The orbit camera takes y up.
-  Without the minus, stick up looks DOWN with the default settings, and og.cam.invertStickY does the
-  opposite of its name.
+**The consequence.** og-brawler's `soloCameraInput` does both conversions: it takes the mouse sum as a displacement and
+negates the stick's Y (og-brawler `BrawlerCameraDirector-guards.md` G-01, which is G-19's text). A frame time or a dead
+zone here brings back what G-19 removed; a minus here cancels the director's, so stick up looks down. No error and no
+log.
 
-**Consequence.** No error and no log: the camera turns the wrong way, or at a frame-rate-dependent speed.
-
-**What breaks if the tag moves.** Nothing checks it. `DAttackOrbitCamera.SignPins` pins the og-brawler
-side of both conventions, but the `OGBrawlerTests` target does not compile this module, so only PIE sees
-this statement.
+**What breaks if the tag moves.** `PresentationReplay.TheRecordingsInTheReplayDirReplayAtZeroUlp` records the
+`lookUnits` and `aimStick` variables and the input this statement built, and replays the recorded variables through
+`soloCameraInput`. An edit inside the `SoloLookControls{…}` argument (a frame time, a minus) makes the built input differ
+from the replayed one, so the replay fails. An edit where `lookUnits` or `aimStick` is assigned changes the recorded
+value as well, so a recording made after it still replays at 0 ulp; only PIE shows the camera turning wrongly.
 
 ---
 
@@ -340,6 +334,14 @@ standalone shows it.
 ## §R — Retired ids
 
 ⛔ **Spent forever.** This number may not appear as a `⛔G-nn` tag again.
+
+### G-19 — RETIRED (og-brawler-bevy task 48, 2026-12-02): moved to og-brawler's `BrawlerCameraDirector-guards.md` G-01
+
+**Was:** *the orbit camera's input: the mouse sum goes in as-is, and the aim stick's Y is negated*. The site was the
+`const dAttackCameraBehaviour::OrbitCameraInput input{ ... }` statement in `Tick`.
+
+**Why it retired.** The input assembly moved to og-brawler's `brawlerCameraDirector::soloCameraInput`, with G-19's text
+as that file's G-01. What stays here, passing the raw values unchanged, is G-23.
 
 ### G-04 — RETIRED (og-session-runtime task 7b, 2026-11-23): its premise was removed
 

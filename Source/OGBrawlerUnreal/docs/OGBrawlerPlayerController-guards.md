@@ -193,22 +193,15 @@ lever is a test instrument for dev builds only (Backlog task 59).
 blocks in the file (in `PlayerTick`, and around the member functions) are not covered; the Shipping check
 of rationale §7.5 covers all of them.
 
-## G-09 — the solo camera is re-seeded only on the iso-to-solo transition
+## §R — Retired ids
 
-**Site:** the `if (desired == GetPawn() && Cast<ASharedIsometricCameraActor>(GetViewTarget()) != nullptr && ...)`
-test in `refreshViewTarget`.
+⛔ **Spent forever.** A retired id may be named in prose; it may never again appear as a `⛔G-nn` tag.
 
-**Was, in source:**
+### G-09 — RETIRED (og-brawler-bevy task 48, 2026-12-02): moved to og-brawler's `BrawlerCameraDirector-guards.md` G-02
 
-> Iso -> solo: re-seed the solo camera at the iso angle (user decision, og-attackstatetransition-cleanup
-> task 9). Only on the transition itself: the shared camera is the current view target and no blend to the
-> pawn is already pending, so a refresh of an already-solo view keeps the player's angle. Rationale:
-> Source/OGBrawlerUnreal/docs/OGBrawlerUECharacter-rationale.md section 14.
+**Was:** *the solo camera is re-seeded only on the iso-to-solo transition*. The site was the
+`if (desired == GetPawn() && Cast<ASharedIsometricCameraActor>(GetViewTarget()) != nullptr && ...)` test in
+`refreshViewTarget`.
 
-**The prohibition.** ⛔ Do not drop either the shared-camera condition or the pending-blend condition.
-
-**The consequence.** `refreshViewTarget` runs on every possession change of every local controller (the
-fan-out). Without the conditions, every such refresh of an already-solo view would snap the player's
-orbit camera back to the iso angle.
-
-**What breaks if the tag moves.** The tag sits on the test itself.
+**Why it retired.** The test moved to og-brawler's `brawlerCameraDirector::reseedsSoloCamera`, with G-09's text and its
+"Was, in source" block as that file's G-02. `refreshViewTarget` now passes the three facts to it.

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: BUSL-1.1
+// docs/SharedIsometricCameraActor-rationale.md · docs/SharedIsometricCameraActor-guards.md
 
 #include "SharedIsometricCameraActor.h"
 #include "OGBrawlerUECharacter.h"
 #include "OGBrawlerSimulationManager.h"
 #include "OGBrawler/DAttackCamera.h"
+#include "OGBrawler/Presentation/BrawlerCameraDirector.h"
+#include "OGBrawlerUnreal/CameraMathUImpl.h"
 #include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
@@ -12,8 +15,6 @@
 
 namespace
 {
-    // Backing storage for CVars — Tick reads these each frame as overrides when non-zero.
-    // A value of 0 means "use the UPROPERTY default on the actor".
     static float g_fovDegrees       = 0.f;
     static float g_pitchDegrees     = 0.f;
     static float g_yawDegrees       = 0.f;
@@ -21,25 +22,17 @@ namespace
     static float g_maxDistanceCm    = 0.f;
     static float g_marginHCm        = 0.f;
     static float g_marginVCm        = 0.f;
-    // Not a "0 = actor default" override: 0 is a real choice (horizontal).
     static int32 g_fovAxis          = static_cast<int32>(dAttackCameraBehaviour::kFovAxis);
     static float g_posDeadzoneCm    = 0.f;
     static float g_posStopCm        = 0.f;
     static float g_posLerp          = 0.f;
-    // Not a "0 = actor default" override either: 0 switches the matching off.
-    static int32 g_matchSolo        = 1;
+    static int32 g_matchSolo        = brawlerCameraDirector::kIsoMatchSolo ? 1 : 0;
 
-    // The group the shared camera framed last, for the [Camera.sight] readout:
-    // its half-extents on the camera plane (cm) and how many local brawlers it
-    // held. Written by Tick; read only while g_sightCamera is still alive.
     static float g_sightGroupHalfH  = 0.f;
     static float g_sightGroupHalfV  = 0.f;
     static int32 g_sightGroupPlayers = 0;
     static TWeakObjectPtr<const ASharedIsometricCameraActor> g_sightCamera;
 
-    // The inputs of the last printed [Camera.sight] line. The line is printed
-    // again only when one of these changes, never because the group moved (that
-    // changes the iso distance every tick).
     struct CameraSightInputs
     {
         float soloBoom;
@@ -143,19 +136,10 @@ ASharedIsometricCameraActor::ASharedIsometricCameraActor()
     m_camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
     m_camera->SetupAttachment(m_root);
     m_camera->ProjectionMode = ECameraProjectionMode::Perspective;
-    // Until the first Tick resolves the settings: the default FOV at 16:9, the
-    // solo camera's while og.iso.matchSolo is on (its default), else this actor's.
     m_camera->FieldOfView = dAttackCameraBehaviour::horizontalFovDeg(
         matchesSoloCamera() ? dAttackCameraBehaviour::kFovDeg : m_fovDegrees, dAttackCameraBehaviour::kFovAxis, 16.f / 9.f);
     m_camera->bConstrainAspectRatio = false;
-    // Render FieldOfView as the HORIZONTAL FOV at every aspect. Without this
-    // override the LocalPlayer default applies, which is MaintainYFOV
-    // (BaseEngine.ini [/Script/Engine.LocalPlayer]); CameraStackTypes.cpp
-    // CalculateProjectionMatrixGivenViewRectangle then fixes the VERTICAL FOV
-    // at the camera's 16:9 reference AspectRatio and the window aspect only
-    // widens or narrows the horizontal, so off 16:9 the render would not match
-    // the framing below (horizontalFovDeg / isoFramingDistance assume a
-    // horizontal-FOV renderer).
+    // ⛔G-01  docs/SharedIsometricCameraActor-guards.md
     m_camera->bOverrideAspectRatioAxisConstraint = true;
     m_camera->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
 
@@ -167,7 +151,6 @@ FRotator ASharedIsometricCameraActor::resolveIsoRotation(const ASharedIsometricC
     if (source == nullptr)
         source = GetDefault<ASharedIsometricCameraActor>();
 
-    // CVar overrides when non-zero, else the actor UPROPERTY.
     const float pitchDegrees = !FMath::IsNearlyZero(g_pitchDegrees) ? g_pitchDegrees : source->m_pitchDegrees;
     const float yawDegrees   = !FMath::IsNearlyZero(g_yawDegrees)   ? g_yawDegrees   : source->m_yawDegrees;
     return FRotator(pitchDegrees, yawDegrees, 0.f);
@@ -191,7 +174,6 @@ dAttackCameraBehaviour::IsoFramingSettings ASharedIsometricCameraActor::resolveI
     if (source == nullptr)
         source = GetDefault<ASharedIsometricCameraActor>();
 
-    // CVar overrides when > 0, else the actor UPROPERTY; the axis is read directly.
     dAttackCameraBehaviour::IsoFramingSettings settings;
     settings.fovDeg  = g_fovDegrees    > 0.f ? g_fovDegrees    : source->m_fovDegrees;
     settings.fovAxis = dAttackCameraBehaviour::fovAxisFromConsoleValue(g_fovAxis);
@@ -209,14 +191,10 @@ bool ASharedIsometricCameraActor::matchesSoloCamera()
 
 void ASharedIsometricCameraActor::reportCameraSight(bool onDemand)
 {
-    // The per-tick calls print nothing in a process that never renders: the
-    // headless harness clients run with -nullrhi, so this tag stays off their
-    // default-path logs.
     if (!onDemand && !FApp::CanEverRender())
         return;
 
-    // The solo settings come from the character's one accessor (the same call
-    // its Tick makes), never from a second copy of the og.cam.* CVar logic.
+    // ⛔G-02  docs/SharedIsometricCameraActor-guards.md
     const dAttackCameraBehaviour::OrbitCameraSettings solo = AOGBrawlerUECharacter::orbitCameraSettingsFromCVars();
     const ASharedIsometricCameraActor* camera = g_sightCamera.Get();
     const CameraSightInputs inputs{ solo.boomLengthAtTargetPitch, solo.fovDeg, solo.fovAxis, solo.fovDegAtHorizon, matchesSoloCamera(),
@@ -226,8 +204,6 @@ void ASharedIsometricCameraActor::reportCameraSight(bool onDemand)
     g_sightPrinted = true;
     g_lastSightInputs = inputs;
 
-    // No live shared camera: the group is empty, and the iso distance printed
-    // is the one it would use for a single player.
     const bool haveGroup = camera != nullptr;
     const float groupHalfH = haveGroup ? g_sightGroupHalfH : 0.f;
     const float groupHalfV = haveGroup ? g_sightGroupHalfV : 0.f;
@@ -271,36 +247,22 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
     }
 #endif
 
-    // Resolve effective parameters — CVar overrides when non-zero, else actor UPROPERTY.
     const float deadzone    = g_posDeadzoneCm    > 0.f ? g_posDeadzoneCm    : m_positionDeadzoneCm;
     const float stopCm      = g_posStopCm        > 0.f ? g_posStopCm        : m_positionStopCm;
     const float posLerp     = g_posLerp          > 0.f ? g_posLerp          : m_positionLerpSpeed;
 
-    // Determine aspect ratio from the viewport; 1.0 if not available. Read every
-    // tick, so a resized window re-frames and re-converts the FOV at once.
     const float aspect = viewportAspectRatio();
 
-    // The framing settings: this actor's own (resolveIsoFramingSettings), or,
-    // with og.iso.matchSolo 1, the solo camera's FOV and margins equal to the
-    // solo camera's reach at its boom (og.cam.boomTarget), so one local player
-    // is framed from the solo boom and every outermost player of a group keeps
-    // that reach. With matchSolo 0 the own settings pass through unchanged
-    // (DAttackCameraMatchSoloTest.cpp). Read every tick, so og.cam.boomTarget /
-    // og.cam.fov edits move this camera too.
-    const dAttackCameraBehaviour::IsoFramingSettings framing = dAttackCameraBehaviour::resolveIsoFraming(
+    const brawlerCameraDirector::SharedLens lens = brawlerCameraDirector::sharedLens(
         matchesSoloCamera(), resolveIsoFramingSettings(this), AOGBrawlerUECharacter::orbitCameraSettingsFromCVars(), aspect);
+    const dAttackCameraBehaviour::IsoFramingSettings framing = lens.framing;
 
-    // Keep the live FOV in sync with the resolved value so CVar / UPROPERTY edits
-    // take effect. This camera renders FieldOfView as the HORIZONTAL FOV (the
-    // MaintainXFOV override set in the constructor), so a shorter-axis FOV is
-    // converted first.
-    const float renderedFovDegrees = dAttackCameraBehaviour::horizontalFovDeg(framing.fovDeg, framing.fovAxis, aspect);
+    const float renderedFovDegrees = lens.renderedFovDegrees;
     if (m_camera && !FMath::IsNearlyEqual(m_camera->FieldOfView, renderedFovDegrees))
     {
         m_camera->FieldOfView = renderedFovDegrees;
     }
 
-    // Apply rotation from resolved pitch / yaw so CVar edits take effect at runtime.
     const FRotator targetRotation = resolveIsoRotation(this);
     const bool rotate = !GetActorRotation().Equals(targetRotation, 0.01f);
     if (rotate)
@@ -308,7 +270,6 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
         SetActorRotation(targetRotation);
     }
 
-    // Collect world positions of all locally-controlled brawlers.
     TArray<FVector> positions;
     for (TActorIterator<AOGBrawlerUECharacter> it(m_owningWorld.Get()); it; ++it)
     {
@@ -350,54 +311,18 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
         return;
     }
 
-    FBox box(positions);
-
-    // Rotate the AABB into camera-local space (yaw + pitch + roll) so the
-    // resulting extents along Y (camera-right) and Z (camera-up) give us the
-    // actual on-screen horizontal and vertical sizes of the box.
-    // UE camera convention: actor +X = forward, +Y = right, +Z = up.
-    const FQuat invCameraRot = GetActorQuat().Inverse();
-    FVector corners[8];
-    box.GetVertices(corners);
-    FBox cameraLocalBox(EForceInit::ForceInitToZero);
-    for (const FVector& corner : corners)
-    {
-        cameraLocalBox += invCameraRot.RotateVector(corner);
-    }
-    const FVector cameraLocalExtent = cameraLocalBox.GetExtent();
-    const float halfScreenH = cameraLocalExtent.Y; // horizontal half-extent on screen
-    const float halfScreenV = cameraLocalExtent.Z; // vertical half-extent on screen
+    const brawlerCameraDirector::GroupFraming<cameraMathUImpl::UnrealCameraMath> group =
+        brawlerCameraDirector::frameGroup<cameraMathUImpl::UnrealCameraMath>(positions, GetActorQuat(),
+            GetActorForwardVector(), GetActorLocation(), m_followTracking, DeltaSeconds, framing, aspect,
+            brawlerCameraDirector::SharedFollow{ deadzone, stopCm, posLerp });
+    const float halfScreenH = group.halfScreenH;
+    const float halfScreenV = group.halfScreenV;
     g_sightGroupHalfH = halfScreenH;
     g_sightGroupHalfV = halfScreenV;
     g_sightGroupPlayers = positions.Num();
     reportCameraSight(false);
 
-    // Distance that fits the box padded by the H / V margins at the FOV UE
-    // renders, clamped to the framing's [minDist, maxDist]. The margins pad the
-    // on-screen half-extents (cm of breathing room around the brawlers at the
-    // camera plane), not the distance, so the visual buffer is the same at any
-    // FOV / distance. Engine-free and unit-tested: DAttackCameraFramingTest.cpp
-    // (with og.iso.fovAxis 0 and equal margins it is the pre-task-15 formula,
-    // bit for bit; the render is not: pre-task-15 the camera had no aspect-axis
-    // override, so it rendered a fixed vertical FOV and only 16:9 matched).
-    const float targetDistance = dAttackCameraBehaviour::isoFramingDistance(halfScreenH, halfScreenV, aspect, framing);
-
-    // Target camera position: place the camera at (boxCenter - forward * distance)
-    // so the box's world center is on the camera's optical axis.
-    const FVector targetCenter   = box.GetCenter();
-    const FVector targetLocation = targetCenter - GetActorForwardVector() * targetDistance;
-
-    // Smooth position with a hysteresis deadzone: start following past
-    // `deadzone`, keep following until within `stopCm`, then hold. With
-    // perspective, "zoom" is just the camera moving along its forward axis, so
-    // this one follow state handles both lateral pan and depth changes. The
-    // step is FMath::VInterpTo's, transcribed engine-free so it is unit-tested
-    // (DAttackCameraFollowTest.cpp).
-    const FVector currentLocation = GetActorLocation();
-    const dAttackCameraBehaviour::FollowStep step = dAttackCameraBehaviour::followStep(
-        glm::dvec3(currentLocation.X, currentLocation.Y, currentLocation.Z),
-        glm::dvec3(targetLocation.X, targetLocation.Y, targetLocation.Z),
-        m_followTracking, DeltaSeconds, posLerp, deadzone, stopCm);
+    const dAttackCameraBehaviour::FollowStep step = group.step;
     m_followTracking = step.tracking;
     if (step.tracking)
     {
@@ -407,15 +332,15 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
 #if OG_PRESENTATION_RECORDER
     if (recording)
     {
-        const FQuat cameraRot = invCameraRot.Inverse();
+        const FQuat cameraRot = GetActorQuat();
         recorded.quatXyz = glm::dvec3(cameraRot.X, cameraRot.Y, cameraRot.Z);
         recorded.quatW = cameraRot.W;
         const FVector forward = GetActorForwardVector();
         recorded.forward = glm::dvec3(forward.X, forward.Y, forward.Z);
         recorded.halfScreenH = halfScreenH;
         recorded.halfScreenV = halfScreenV;
-        recorded.targetDistance = targetDistance;
-        recorded.targetLocation = glm::dvec3(targetLocation.X, targetLocation.Y, targetLocation.Z);
+        recorded.targetDistance = group.targetDistance;
+        recorded.targetLocation = glm::dvec3(group.targetLocation.X, group.targetLocation.Y, group.targetLocation.Z);
         recorded.trackingAfter = step.tracking;
         recorded.locationSet = step.tracking;
         recorded.locationAfter = step.position;

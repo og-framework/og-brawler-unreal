@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "OGBrawler/Presentation/BrawlerCameraDirector.h"
 
 #if !UE_BUILD_SHIPPING
 #include "OGBrawler/LocalPlayers/LocalPlayerScript.h"
@@ -50,7 +51,7 @@ private:
 
     void fanOutRefreshToSiblings();
 
-    UPROPERTY(EditAnywhere, Category=Camera) float m_viewTargetBlendSeconds = 0.25f;
+    UPROPERTY(EditAnywhere, Category=Camera) float m_viewTargetBlendSeconds = brawlerCameraDirector::kViewBlendSeconds;
 
     TWeakObjectPtr<ASharedIsometricCameraActor> m_sharedCamera;
 
