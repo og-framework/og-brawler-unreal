@@ -20,6 +20,7 @@
 #include "OGBrawlerUnreal/DAttackCircleUImplementation.h"
 #include "OGBrawlerUnreal/HumanoidMeshBuilder.h"
 #include "OGBrawlerUnreal/SharedIsometricCameraActor.h"
+#include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
 #include "OGBrawlerUnreal/VizPaletteUImpl.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
@@ -112,6 +113,68 @@ namespace
 		TEXT("Solo camera: with look mode off, the slope turn's ease-out in seconds: it turns at most the remaining angle divided by this per second, up to og.cam.slopeYawDegPerSec (0 or below = no ease-out)"));
 	FAutoConsoleVariableRef CVarCamSlopeYawAccelDegPerSec2(TEXT("og.cam.slopeYawAccelDegPerSec2"), g_camSlopeYawAccelDegPerSec2,
 		TEXT("Solo camera: with look mode off, degrees per second squared the slope turn speeds up by, from rest (0 or below = it starts at full speed; with og.cam.slopeYawEaseSec 0 too, the constant-rate turn of task 21d)"));
+
+#if OG_PRESENTATION_RECORDER
+	void recordSoloCameraSeed(const UWorld* world, const FTickFunction& tick, std::uint32_t owner, const FRotator& isoRotation,
+		const dAttackCameraBehaviour::OrbitCameraSettings& settings, const dAttackCameraBehaviour::OrbitCameraState& state)
+	{
+		presentationRecord::SoloCameraSeed record;
+		record.where = presentationRecorderUImpl::place(world, presentationRecorderUImpl::tickGroupOf(tick));
+		record.owner = owner;
+		record.isoPitchDeg = isoRotation.Pitch;
+		record.isoYawDeg = isoRotation.Yaw;
+		record.settings = settings;
+		record.state = state;
+		presentationRecorderUImpl::write(record);
+	}
+
+	void recordSoloCameraIntegrate(const UWorld* world, const FTickFunction& tick, std::uint32_t owner, float deltaSeconds,
+		const glm::vec2& lookUnits, bool invertMouseX, const glm::vec2& aimStick, bool blockLook,
+		const std::optional<BrawlerVizGround>& ground, const glm::vec3& groundUp, const FRotator& isoRotation,
+		const dAttackCameraBehaviour::OrbitCameraSettings& settings, const dAttackCameraBehaviour::OrbitCameraInput& input,
+		const dAttackCameraBehaviour::OrbitCameraState& before, const dAttackCameraBehaviour::OrbitCameraState& after)
+	{
+		presentationRecord::SoloCameraIntegrate record;
+		record.where = presentationRecorderUImpl::place(world, presentationRecorderUImpl::tickGroupOf(tick));
+		record.owner = owner;
+		record.deltaSeconds = deltaSeconds;
+		record.lookUnits = lookUnits;
+		record.invertMouseX = invertMouseX;
+		record.aimStick = aimStick;
+		record.blockLook = blockLook;
+		record.groundKnown = ground.has_value();
+		record.guardUpSim = ground.has_value() ? ground->guardUp : glm::vec3(0.f);
+		record.groundSupportedRaw = ground.has_value() && ground->supported;
+		record.groundUpUe = groundUp;
+		record.isoPitchDeg = isoRotation.Pitch;
+		record.isoYawDeg = isoRotation.Yaw;
+		record.settings = settings;
+		record.input = input;
+		record.before = before;
+		record.after = after;
+		presentationRecorderUImpl::write(record);
+	}
+
+	void recordSoloCameraBoom(const UWorld* world, const FTickFunction& tick, std::uint32_t owner, float targetPitchDeg,
+		float aspect, const dAttackCameraBehaviour::OrbitCameraSettings& settings,
+		const dAttackCameraBehaviour::OrbitCameraState& state, const FRotator& rotation, float armLength, float fovBefore,
+		float fovRendered, float fovAfter)
+	{
+		presentationRecord::SoloCameraBoom record;
+		record.where = presentationRecorderUImpl::place(world, presentationRecorderUImpl::tickGroupOf(tick));
+		record.owner = owner;
+		record.targetPitchDeg = targetPitchDeg;
+		record.aspect = aspect;
+		record.settings = settings;
+		record.state = state;
+		record.rotation = glm::dvec3(rotation.Pitch, rotation.Yaw, rotation.Roll);
+		record.armLength = armLength;
+		record.fovBefore = fovBefore;
+		record.fovRendered = fovRendered;
+		record.fovAfter = fovAfter;
+		presentationRecorderUImpl::write(record);
+	}
+#endif
 }
 
 dAttackCameraBehaviour::OrbitCameraSettings AOGBrawlerUECharacter::orbitCameraSettingsFromCVars()
@@ -425,6 +488,10 @@ void AOGBrawlerUECharacter::seedCameraBoomAtIsoRotation()
 	const dAttackCameraBehaviour::OrbitCameraSettings settings = orbitCameraSettingsFromCVars();
 	const FRotator isoRotation = ASharedIsometricCameraActor::resolveIsoRotation();
 	m_cameraState = dAttackCameraBehaviour::seedFromUERotation(isoRotation.Pitch, isoRotation.Yaw, settings);
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+		recordSoloCameraSeed(GetWorld(), PrimaryActorTick, toStorageKey(GetSimCharacterId()), isoRotation, settings, m_cameraState);
+#endif
 	m_cameraBoomSeeded = true;
 	applyCameraStateToBoom(dAttackCameraBehaviour::pitchDegFromUEPitchDegrees(isoRotation.Pitch, settings), settings);
 }
@@ -432,14 +499,26 @@ void AOGBrawlerUECharacter::seedCameraBoomAtIsoRotation()
 void AOGBrawlerUECharacter::applyCameraStateToBoom(
 	float targetPitchDeg, const dAttackCameraBehaviour::OrbitCameraSettings& settings)
 {
+#if OG_PRESENTATION_RECORDER
+	const float recordedFovBefore = FollowCamera->FieldOfView;
+#endif
 	const dAttackCameraBehaviour::WorldView view = dAttackCameraBehaviour::worldView(m_cameraState, settings);
-	CameraBoom->SetWorldRotation(FRotator(-view.pitchDeg, view.yawDeg, 0.f));
+	const FRotator boomRotation(-view.pitchDeg, view.yawDeg, 0.f);
+	CameraBoom->SetWorldRotation(boomRotation);
 	CameraBoom->TargetArmLength = dAttackCameraBehaviour::boomLength(m_cameraState.pitchDeg, targetPitchDeg, settings);
+	const float aspect = ASharedIsometricCameraActor::viewportAspectRatio();
 	const float renderedFovDeg = dAttackCameraBehaviour::horizontalFovDeg(
-		dAttackCameraBehaviour::fovAtPitch(m_cameraState.pitchDeg, targetPitchDeg, settings), settings.fovAxis,
-		ASharedIsometricCameraActor::viewportAspectRatio());
+		dAttackCameraBehaviour::fovAtPitch(m_cameraState.pitchDeg, targetPitchDeg, settings), settings.fovAxis, aspect);
 	if (!FMath::IsNearlyEqual(FollowCamera->FieldOfView, renderedFovDeg))
 		FollowCamera->SetFieldOfView(renderedFovDeg);
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+	{
+		recordSoloCameraBoom(GetWorld(), PrimaryActorTick, toStorageKey(GetSimCharacterId()), targetPitchDeg, aspect, settings,
+			m_cameraState, boomRotation, CameraBoom->TargetArmLength, recordedFovBefore, renderedFovDeg,
+			FollowCamera->FieldOfView);
+	}
+#endif
 }
 
 void AOGBrawlerUECharacter::Tick(float DeltaSeconds)
@@ -472,10 +551,26 @@ void AOGBrawlerUECharacter::Tick(float DeltaSeconds)
 		const dAttackCameraBehaviour::OrbitCameraInput input{ InputCollection->getBlockLook(),
 			glm::vec2(mouseXSign * lookUnits.x, lookUnits.y), glm::vec2(aimStick.x, -aimStick.y), targetPitchDeg, targetUp,
 			groundUp, groundSupported, dAttackCameraBehaviour::yawDegFromUEYawDegrees(isoRotation.Yaw) };
+#if OG_PRESENTATION_RECORDER
+		const dAttackCameraBehaviour::OrbitCameraState recordedBefore = m_cameraState;
+#endif
 		m_cameraState = dAttackCameraBehaviour::integrate(DeltaSeconds, input, settings, m_cameraState);
+#if OG_PRESENTATION_RECORDER
+		if (presentationRecorderUImpl::active())
+		{
+			recordSoloCameraIntegrate(GetWorld(), PrimaryActorTick, toStorageKey(GetSimCharacterId()), DeltaSeconds, lookUnits,
+				g_camInvertMouseX, aimStick, input.lookHeld, ground, groundUp, isoRotation, settings, input, recordedBefore,
+				m_cameraState);
+		}
+#endif
 		applyCameraStateToBoom(targetPitchDeg, settings);
 		ASharedIsometricCameraActor::reportCameraSight(false);
 	}
+
+#if OG_PRESENTATION_RECORDER
+	if (m_cameraBoomSeeded && Controller != nullptr && Controller == GetWorld()->GetFirstPlayerController())
+		presentationRecorderUImpl::tickInputScript(GetWorld());
+#endif
 
 	{
 		glm::vec3 worldAimDirection = InputCollection->buildAimDirection();

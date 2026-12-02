@@ -20,6 +20,45 @@
 #include "OGBrawlerUnreal/OGBrawlerJoinSessionSubsystem.h"
 #include "OGBrawlerUnreal/ScoreboardVisualizationUImpl.h"
 #include "OGBrawlerUnreal/OGBrawlerSimulationManager.h"
+#include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
+
+#if OG_PRESENTATION_RECORDER
+#include "Engine/Font.h"
+#include "Engine/LocalPlayer.h"
+
+namespace
+{
+
+std::string recordedFontName(const UFont* font)
+{
+	return (font != nullptr) ? presentationRecorderUImpl::utf8Of(font->GetName()) : std::string();
+}
+
+presentationRecord::LinearColor recordedColor(const FLinearColor& color)
+{
+	return presentationRecord::LinearColor{ color.R, color.G, color.B, color.A };
+}
+
+presentationRecord::Placement placeHudCall(const UWorld* world)
+{
+	return presentationRecorderUImpl::place(world, presentationRecord::kNotTicked);
+}
+
+void recordHudSection(const UWorld* world, presentationRecord::HudSection section)
+{
+	section.where = placeHudCall(world);
+	presentationRecorderUImpl::write(section);
+}
+
+presentationRecord::HudSection hudSectionOf(presentationRecord::HudSectionKind kind)
+{
+	presentationRecord::HudSection section;
+	section.section = kind;
+	return section;
+}
+
+} // namespace
+#endif
 
 namespace
 {
@@ -252,9 +291,95 @@ FString buildRelayHealthReadoutText(
 
 } // namespace
 
+#if OG_PRESENTATION_RECORDER
+void AOGBrawlerUEHUD::GetTextSize(const FString& Text, float& OutWidth, float& OutHeight, UFont* Font, float Scale) const
+{
+	Super::GetTextSize(Text, OutWidth, OutHeight, Font, Scale);
+	if (!presentationRecorderUImpl::active())
+		return;
+	presentationRecord::HudMeasure record;
+	record.where = placeHudCall(GetWorld());
+	record.text = presentationRecorderUImpl::utf8Of(Text);
+	record.font = recordedFontName(Font);
+	record.scale = Scale;
+	record.width = OutWidth;
+	record.height = OutHeight;
+	presentationRecorderUImpl::write(record);
+}
+
+void AOGBrawlerUEHUD::DrawText(const FString& Text, FLinearColor TextColor, float ScreenX, float ScreenY, UFont* Font, float Scale,
+	bool bScalePosition)
+{
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudText record;
+		record.where = placeHudCall(GetWorld());
+		record.text = presentationRecorderUImpl::utf8Of(Text);
+		record.color = recordedColor(TextColor);
+		record.x = ScreenX;
+		record.y = ScreenY;
+		record.font = recordedFontName(Font);
+		record.scale = Scale;
+		record.scalePosition = bScalePosition;
+		presentationRecorderUImpl::write(record);
+	}
+	Super::DrawText(Text, TextColor, ScreenX, ScreenY, Font, Scale, bScalePosition);
+}
+
+void AOGBrawlerUEHUD::DrawLine(float StartScreenX, float StartScreenY, float EndScreenX, float EndScreenY, FLinearColor LineColor,
+	float LineThickness)
+{
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudLine record;
+		record.where = placeHudCall(GetWorld());
+		record.startX = StartScreenX;
+		record.startY = StartScreenY;
+		record.endX = EndScreenX;
+		record.endY = EndScreenY;
+		record.color = recordedColor(LineColor);
+		record.thickness = LineThickness;
+		presentationRecorderUImpl::write(record);
+	}
+	Super::DrawLine(StartScreenX, StartScreenY, EndScreenX, EndScreenY, LineColor, LineThickness);
+}
+
+void AOGBrawlerUEHUD::DrawRect(FLinearColor RectColor, float ScreenX, float ScreenY, float ScreenW, float ScreenH)
+{
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudRect record;
+		record.where = placeHudCall(GetWorld());
+		record.color = recordedColor(RectColor);
+		record.x = ScreenX;
+		record.y = ScreenY;
+		record.width = ScreenW;
+		record.height = ScreenH;
+		presentationRecorderUImpl::write(record);
+	}
+	Super::DrawRect(RectColor, ScreenX, ScreenY, ScreenW, ScreenH);
+}
+#endif
+
 void AOGBrawlerUEHUD::DrawHUD()
 {
 	Super::DrawHUD();
+
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudBegin begin;
+		begin.where = placeHudCall(GetWorld());
+		const APlayerController* owner = GetOwningPlayerController();
+		const ULocalPlayer* localPlayer = (owner != nullptr) ? owner->GetLocalPlayer() : nullptr;
+		begin.localPlayerIndex = (localPlayer != nullptr) ? localPlayer->GetLocalPlayerIndex() : -1;
+		begin.firstLocalPlayer = owner == inputHistoryVisualizationUImpl::firstLocalPlayerController(GetWorld());
+		begin.canvasX = (Canvas != nullptr) ? Canvas->SizeX : 0;
+		begin.canvasY = (Canvas != nullptr) ? Canvas->SizeY : 0;
+		begin.smallFont = (GEngine != nullptr) ? recordedFontName(GEngine->GetSmallFont()) : std::string();
+		presentationRecorderUImpl::write(begin);
+	}
+#endif
 
 	// The front-end has no character, no manager and no match, so while the join screen
 	// is up it is the only thing drawn. Off the front-end this is one null check.
@@ -327,6 +452,11 @@ void AOGBrawlerUEHUD::drawInputHistoryPanel()
 {
 	using namespace brawlerInputHistoryVisualization;
 
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+		recordHudSection(GetWorld(), hudSectionOf(presentationRecord::HudSectionKind::InputHistoryPanel));
+#endif
+
 	if (Canvas == nullptr || GEngine == nullptr)
 		return;
 
@@ -383,6 +513,11 @@ void AOGBrawlerUEHUD::drawInputHistoryPanel()
 void AOGBrawlerUEHUD::drawInputHistoryFrameMeter()
 {
 	using namespace brawlerInputHistoryVisualization;
+
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+		recordHudSection(GetWorld(), hudSectionOf(presentationRecord::HudSectionKind::InputHistoryFrameMeter));
+#endif
 
 	if (Canvas == nullptr || GEngine == nullptr)
 		return;
@@ -1059,6 +1194,17 @@ void AOGBrawlerUEHUD::drawScoreboard()
 	if (rows.empty())
 		return;
 
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudSection section = hudSectionOf(presentationRecord::HudSectionKind::Scoreboard);
+		section.scale = scoreboardVisualizationUImpl::scale();
+		section.backgroundAlpha = scoreboardVisualizationUImpl::backgroundAlpha();
+		section.rows = rows;
+		recordHudSection(world, std::move(section));
+	}
+#endif
+
 	// One call, so the scale cannot be applied after the placement: the layout arrives
 	// already scaled AND already placed against this frame's own viewport.
 	// ⛔ THE BOARD IS FLUSH RIGHT AND VERTICALLY CENTRED ON ITS DRAWN HEIGHT, and none of
@@ -1177,6 +1323,17 @@ void AOGBrawlerUEHUD::drawControlsHud()
 	if (!input.has_value())
 		return;
 
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudSection section = hudSectionOf(presentationRecord::HudSectionKind::ControlsHud);
+		section.scale = controlsHudUImpl::scale();
+		section.backgroundAlpha = controlsHudUImpl::backgroundAlpha();
+		section.controls = *input;
+		recordHudSection(world, std::move(section));
+	}
+#endif
+
 	const dInput::MappingContext&   context = controlsHudUImpl::mappingContext();
 	const std::vector<IndicatorRow> rows    = indicatorRows(context, *input);
 	const std::vector<std::string>  legend  = legendLines(context, *input);
@@ -1283,6 +1440,11 @@ void AOGBrawlerUEHUD::drawJoinScreen(const brawlerJoinScreen::JoinScreenModel& m
 {
 	using namespace brawlerJoinScreen;
 
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+		recordHudSection(GetWorld(), hudSectionOf(presentationRecord::HudSectionKind::JoinScreen));
+#endif
+
 	if (Canvas == nullptr || GEngine == nullptr)
 		return;
 
@@ -1387,6 +1549,16 @@ void AOGBrawlerUEHUD::drawLocalPlayerLimitNotice()
 	const TOptional<FString> notice = session->localPlayerLimitNotice();
 	if (!notice.IsSet())
 		return;
+
+#if OG_PRESENTATION_RECORDER
+	if (presentationRecorderUImpl::active())
+	{
+		presentationRecord::HudSection section = hudSectionOf(presentationRecord::HudSectionKind::LocalPlayerLimitNotice);
+		section.scale = joinScreenUImpl::scale();
+		section.notice = presentationRecorderUImpl::utf8Of(notice.GetValue());
+		recordHudSection(GetWorld(), std::move(section));
+	}
+#endif
 
 	using namespace brawlerJoinScreen;
 

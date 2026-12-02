@@ -1086,3 +1086,22 @@ e125dc6, into og-brawler's `brawlerPresentation::visualizeBrawler` (`OGBrawler/P
   frame. Task 62's order check is the planned evidence.
 - **The guards.** G-24 and G-25 moved with their statements (§R of the guards file); G-26 stayed, at the line that reads
   the cvar into the options. §23 and §24 describe the gates as they were added; their checks are now the pass's.
+
+## §26 The presentation recorder's visualization seam (og-brawler-bevy task 62, 2026-12-02)
+
+With `og.test.presentationRecord` set (`PresentationRecorderUImpl-rationale.md`), `TickComponent` records the
+visualization pass: a `VB` record before the call (the owner and `DeltaTime`), one `VC` record per seam call, and a `VE`
+record after it (whether the pass drew). The records are written by `RecordingRendererUImpl`, a renderer that holds the
+unchanged `DAttackRendererFunctorUImpl` and, for each of the seven calls, records the call with its arguments and then
+makes the same call on the functor. Its signatures and default arguments are the functor's (`drawSphere`'s lifetime -1,
+`drawMesh`'s alpha 150).
+
+- **Off is the old call.** The one `visualizeBrawler` call became a choice: with the recorder active it goes through
+  `visualizeRecorded`, otherwise it is the call of §25, unchanged, with the plain functor. In Shipping the choice is
+  compiled out.
+- **The tick group** is recorded as `PrimaryComponentTick`'s actual group. In task 62's recordings every `VB`, `VC` and
+  `VE` record ran in `TG_DuringPhysics` and after the frame's camera records, which is the evidence §25 named: the
+  replay's order check pins both.
+- **What the replay checks.** og-brawler-tests' `PresentationReplayTest.cpp` puts the recorded calls of each pass through
+  og-brawler's `vizDrawList::DrawListRenderer` into a `VizDrawList`, replays the list, and requires the replayed calls
+  to equal the recorded ones bit for bit: the draw list the Bevy host draws from reproduces what this functor was given.

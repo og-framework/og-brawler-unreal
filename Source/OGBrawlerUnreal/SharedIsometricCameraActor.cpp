@@ -4,6 +4,7 @@
 #include "OGBrawlerUECharacter.h"
 #include "OGBrawlerSimulationManager.h"
 #include "OGBrawler/DAttackCamera.h"
+#include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "HAL/IConsoleManager.h"
@@ -253,6 +254,23 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
     if (!m_owningWorld.IsValid())
         return;
 
+#if OG_PRESENTATION_RECORDER
+    const bool recording = presentationRecorderUImpl::active();
+    presentationRecord::SharedCamera recorded;
+    if (recording)
+    {
+        recorded.where = presentationRecorderUImpl::place(GetWorld(), presentationRecorderUImpl::tickGroupOf(PrimaryActorTick));
+        recorded.deltaSeconds = DeltaSeconds;
+        recorded.hasCamera = m_camera != nullptr;
+        recorded.fovBefore = m_camera ? m_camera->FieldOfView : 0.f;
+        const FRotator rotationBefore = GetActorRotation();
+        recorded.rotationBefore = glm::dvec3(rotationBefore.Pitch, rotationBefore.Yaw, rotationBefore.Roll);
+        const FVector locationBefore = GetActorLocation();
+        recorded.locationBefore = glm::dvec3(locationBefore.X, locationBefore.Y, locationBefore.Z);
+        recorded.trackingBefore = m_followTracking;
+    }
+#endif
+
     // Resolve effective parameters — CVar overrides when non-zero, else actor UPROPERTY.
     const float deadzone    = g_posDeadzoneCm    > 0.f ? g_posDeadzoneCm    : m_positionDeadzoneCm;
     const float stopCm      = g_posStopCm        > 0.f ? g_posStopCm        : m_positionStopCm;
@@ -284,7 +302,8 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
 
     // Apply rotation from resolved pitch / yaw so CVar edits take effect at runtime.
     const FRotator targetRotation = resolveIsoRotation(this);
-    if (!GetActorRotation().Equals(targetRotation, 0.01f))
+    const bool rotate = !GetActorRotation().Equals(targetRotation, 0.01f);
+    if (rotate)
     {
         SetActorRotation(targetRotation);
     }
@@ -297,6 +316,26 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
             positions.Add(it->GetActorLocation());
     }
 
+#if OG_PRESENTATION_RECORDER
+    if (recording)
+    {
+        recorded.deadzone = deadzone;
+        recorded.stopCm = stopCm;
+        recorded.posLerp = posLerp;
+        recorded.aspect = aspect;
+        recorded.matchSolo = matchesSoloCamera();
+        recorded.isoOwn = resolveIsoFramingSettings(this);
+        recorded.solo = AOGBrawlerUECharacter::orbitCameraSettingsFromCVars();
+        recorded.framing = framing;
+        recorded.renderedFov = renderedFovDegrees;
+        recorded.fovAfter = m_camera ? m_camera->FieldOfView : 0.f;
+        recorded.targetRotation = glm::dvec3(targetRotation.Pitch, targetRotation.Yaw, targetRotation.Roll);
+        recorded.rotationSet = rotate;
+        for (const FVector& position : positions)
+            recorded.positions.emplace_back(position.X, position.Y, position.Z);
+    }
+#endif
+
     g_sightCamera = this;
     if (positions.Num() == 0)
     {
@@ -304,6 +343,10 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
         g_sightGroupHalfV = 0.f;
         g_sightGroupPlayers = 0;
         reportCameraSight(false);
+#if OG_PRESENTATION_RECORDER
+        if (recording)
+            presentationRecorderUImpl::write(recorded);
+#endif
         return;
     }
 
@@ -360,4 +403,23 @@ void ASharedIsometricCameraActor::Tick(float DeltaSeconds)
     {
         SetActorLocation(FVector(step.position.x, step.position.y, step.position.z));
     }
+
+#if OG_PRESENTATION_RECORDER
+    if (recording)
+    {
+        const FQuat cameraRot = invCameraRot.Inverse();
+        recorded.quatXyz = glm::dvec3(cameraRot.X, cameraRot.Y, cameraRot.Z);
+        recorded.quatW = cameraRot.W;
+        const FVector forward = GetActorForwardVector();
+        recorded.forward = glm::dvec3(forward.X, forward.Y, forward.Z);
+        recorded.halfScreenH = halfScreenH;
+        recorded.halfScreenV = halfScreenV;
+        recorded.targetDistance = targetDistance;
+        recorded.targetLocation = glm::dvec3(targetLocation.X, targetLocation.Y, targetLocation.Z);
+        recorded.trackingAfter = step.tracking;
+        recorded.locationSet = step.tracking;
+        recorded.locationAfter = step.position;
+        presentationRecorderUImpl::write(recorded);
+    }
+#endif
 }

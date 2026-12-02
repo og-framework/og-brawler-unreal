@@ -214,4 +214,13 @@ private:
 	// Text and visibility come from the pure og-brawler header; drawn by the first local
 	// player's HUD only. Rationale: Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md.
 	void drawLocalPlayerLimitNotice();
+
+#if !UE_BUILD_SHIPPING
+	void GetTextSize(const FString& Text, float& OutWidth, float& OutHeight, UFont* Font = NULL, float Scale = 1.f) const;
+	void DrawText(const FString& Text, FLinearColor TextColor, float ScreenX, float ScreenY, UFont* Font = NULL, float Scale = 1.f,
+		bool bScalePosition = false);
+	void DrawLine(float StartScreenX, float StartScreenY, float EndScreenX, float EndScreenY, FLinearColor LineColor,
+		float LineThickness = 0.f);
+	void DrawRect(FLinearColor RectColor, float ScreenX, float ScreenY, float ScreenW, float ScreenH);
+#endif
 };

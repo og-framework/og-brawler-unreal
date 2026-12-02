@@ -35,6 +35,7 @@
 #include "OGSimulation/SimulationTimeContext.h"
 #include "OGBrawlerUnreal/OGBrawlerSimulationManager.h"
 #include "OGBrawlerUnreal/InputHistoryVisualizationUImpl.h"
+#include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
 #include "OGSimulation/SimulationFrame.h"
 
 #include "glm/ext/matrix_transform.hpp"
@@ -146,6 +147,84 @@ namespace DAttackTargetVisualizationCVars
 		TEXT("Enable the legacy per-enemy inner-circle arc segments (outlined + solid). Off by default; enable for A/B comparison against the new block-prediction viz. Slated for removal once the new viz is confirmed as an improvement."),
 		ECVF_Default);
 }
+
+#if OG_PRESENTATION_RECORDER
+namespace
+{
+	struct RecordingRendererUImpl
+	{
+		DAttackRendererFunctorUImpl inner;
+		const UWorld* world;
+		const FTickFunction* tick;
+		std::uint32_t owner;
+
+		void record(vizDrawList::VizOp op, std::vector<glm::vec3> points, std::vector<float> scalars,
+			std::vector<std::uint32_t> words) const
+		{
+			presentationRecord::VizCall call;
+			call.where = presentationRecorderUImpl::place(world, presentationRecorderUImpl::tickGroupOf(*tick));
+			call.owner = owner;
+			call.op = op;
+			call.points = std::move(points);
+			call.scalars = std::move(scalars);
+			call.words = std::move(words);
+			presentationRecorderUImpl::write(call);
+		}
+
+		void drawLine(glm::vec3 start, glm::vec3 end, unsigned int colorId, float thickness) const
+		{
+			record(vizDrawList::VizOp::Line, { start, end }, { thickness }, { colorId });
+			inner.drawLine(start, end, colorId, thickness);
+		}
+
+		void drawCircleArc(glm::vec3 centerPosition, glm::vec3 direction, float radius, float angle, unsigned int colorId,
+			float thickness) const
+		{
+			record(vizDrawList::VizOp::CircleArc, { centerPosition, direction }, { radius, angle, thickness }, { colorId });
+			inner.drawCircleArc(centerPosition, direction, radius, angle, colorId, thickness);
+		}
+
+		void drawTriangle(glm::vec3 one, glm::vec3 two, glm::vec3 three, unsigned int colorId) const
+		{
+			record(vizDrawList::VizOp::Triangle, { one, two, three }, {}, { colorId });
+			inner.drawTriangle(one, two, three, colorId);
+		}
+
+		void drawPoint(glm::vec3 point) const
+		{
+			record(vizDrawList::VizOp::Point, { point }, {}, {});
+			inner.drawPoint(point);
+		}
+
+		void drawSphere(glm::vec3 position, float radius, unsigned int colorId, float lifetime = -1.f) const
+		{
+			record(vizDrawList::VizOp::Sphere, { position }, { radius, lifetime }, { colorId });
+			inner.drawSphere(position, radius, colorId, lifetime);
+		}
+
+		void drawSolidBox(glm::vec3 position, const glm::mat3& rotation, glm::vec3 extents, unsigned int colorId) const
+		{
+			std::vector<float> columns;
+			for (int column = 0; column < 3; ++column)
+			{
+				for (int row = 0; row < 3; ++row)
+					columns.push_back(rotation[column][row]);
+			}
+			record(vizDrawList::VizOp::SolidBox, { position, extents }, std::move(columns), { colorId });
+			inner.drawSolidBox(position, rotation, extents, colorId);
+		}
+
+		void drawMesh(const std::vector<glm::vec3>& vertices, const std::vector<unsigned int>& indicies, unsigned int colorId,
+			unsigned int alpha = 150) const
+		{
+			std::vector<std::uint32_t> words{ colorId, alpha };
+			words.insert(words.end(), indicies.begin(), indicies.end());
+			record(vizDrawList::VizOp::Mesh, vertices, {}, std::move(words));
+			inner.drawMesh(vertices, indicies, colorId, alpha);
+		}
+	};
+}
+#endif
 
 
 UOGBrawlerSimulatableComponent::UOGBrawlerSimulatableComponent(const FObjectInitializer& ObjectInitializer)
@@ -291,7 +370,31 @@ void UOGBrawlerSimulatableComponent::TickComponent(float DeltaTime, enum ELevelT
 	// ⛔G-26  docs/OGBrawlerSimulatableComponent-guards.md
 	const brawlerPresentation::PresentationOptions vizOptions{OGBrawlerMovementVisualizationCVars::movementVizEnabled,
 		DAttackTargetVisualizationCVars::legacyEnemyRangeArcsEnabled, brawlerPresentation::kDefaultFacingRule};
-	const brawlerPresentation::VisualizedFrame visualized = brawlerPresentation::visualizeBrawler(vizManager->session(), ownKey,
+#if OG_PRESENTATION_RECORDER
+	const auto visualizeRecorded = [&]()
+	{
+		presentationRecord::VizBegin begin;
+		begin.where = presentationRecorderUImpl::place(GetWorld(), presentationRecorderUImpl::tickGroupOf(PrimaryComponentTick));
+		begin.owner = ownKey;
+		begin.deltaSeconds = DeltaTime;
+		presentationRecorderUImpl::write(begin);
+		const brawlerPresentation::VisualizedFrame frame = brawlerPresentation::visualizeBrawler(vizManager->session(), ownKey,
+			m_ownerInputCollection, *m_staticData, m_vizStates,
+			RecordingRendererUImpl{ DAttackRendererFunctorUImpl(GetWorld()), GetWorld(), &PrimaryComponentTick, ownKey },
+			LoggingFunctorUImpl(DAttackRadialVisualizationCVars::loggingEnabled), vizOptions, DeltaTime);
+		presentationRecord::VizEnd end;
+		end.where = presentationRecorderUImpl::place(GetWorld(), presentationRecorderUImpl::tickGroupOf(PrimaryComponentTick));
+		end.owner = ownKey;
+		end.drew = frame.state != nullptr;
+		presentationRecorderUImpl::write(end);
+		return frame;
+	};
+#endif
+	const brawlerPresentation::VisualizedFrame visualized =
+#if OG_PRESENTATION_RECORDER
+		presentationRecorderUImpl::active() ? visualizeRecorded() :
+#endif
+		brawlerPresentation::visualizeBrawler(vizManager->session(), ownKey,
 		m_ownerInputCollection, *m_staticData, m_vizStates, DAttackRendererFunctorUImpl(GetWorld()),
 		LoggingFunctorUImpl(DAttackRadialVisualizationCVars::loggingEnabled), vizOptions, DeltaTime);
 	if (visualized.state == nullptr)

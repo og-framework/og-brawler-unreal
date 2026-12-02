@@ -1257,3 +1257,28 @@ the three touches replication, and all of them run before any notification can a
 so `SimulatableNetSync` is no more free to change than a property name; a build with a different name does not
 interoperate. Builds from before this task do not interoperate with builds after it either
 (`SimulatableNetSyncComponent-rationale.md` §6).
+
+## 16. The presentation recorder's camera records (og-brawler-bevy task 62, 2026-12-02)
+
+With `og.test.presentationRecord` set (`PresentationRecorderUImpl-rationale.md`), the solo camera writes three records,
+each through a file-local helper (`recordSoloCameraSeed`, `recordSoloCameraIntegrate`, `recordSoloCameraBoom`), with
+the owner `toStorageKey(GetSimCharacterId())` and `PrimaryActorTick`'s actual tick group:
+
+- **`CS`, the seed** (§14), after `seedFromUERotation`: the iso rotation as resolved, the settings and the seeded state.
+- **`CI`, the step**, after `integrate` and before the boom is applied: `DeltaSeconds`, the raw look units, the
+  invert-X flag, the raw aim stick, the block-look flag, the ground as the simulatable reported it (its sim-axes up and
+  whether it was supported) and as converted to Unreal axes, the iso rotation, the settings, the `OrbitCameraInput`
+  built from them, and the state before and after. The replay rebuilds the input from the raw values with this file's
+  arithmetic and checks the recorded input, then re-runs `integrate`.
+- **`CB`, the boom**, at the end of `applyCameraStateToBoom`: the target pitch, the viewport aspect, the settings and
+  state it used, the boom rotation, the arm length, and the camera's FOV before, as computed and after.
+
+To record the boom rotation and the aspect, `applyCameraStateToBoom` names them (`boomRotation`, `aspect`) instead of
+building them inside the calls; the values and the calls are the same. The state before `integrate` and the FOV before
+the boom are copied into `recordedBefore` and `recordedFovBefore` under `#if OG_PRESENTATION_RECORDER`.
+
+`Tick` also runs the input script (`tickInputScript`) for the first player controller's character once it is seeded;
+with `og.test.presentationInputScript` empty that call returns at once.
+
+**Humanoid facing is not recorded.** The humanoid mesh's rotation at the end of `Tick` is presentation too, but task 62's
+brief lists the cameras, the visualization seam and the HUD; it is left for a later task.
