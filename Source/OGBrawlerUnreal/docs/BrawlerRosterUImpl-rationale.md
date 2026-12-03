@@ -167,11 +167,13 @@ The only protection against origins is that **zero** placements leave the author
 This needs no tag, because the type enforces it: `brawlerRingout::LevelSpawnPoint::name` is a
 `std::string` in an engine-free header that cannot name `FName`.
 
-**Units and axes (og-sim-metres-yup task 8).** Each `APlayerStart` location enters through `ueFrame::vectorToSim`, so the
-seeded table holds og-simulation positions, like the authored one it overwrites. The per-slot `[Ringout.spawnPoints]`
-rows print that table as it is (brawler state, design ruling Q9), each component with `%.4f` in metres: the
-resolution of the two centimetre decimals the line printed before og-sim-metres-yup's unit flip. The
-teleport seed of §2 (`teleportPos`, the capsule's location) enters through `ueFrame::vectorToSim` too.
+**Units and axes (og-sim-metres-yup task 8; the anchor, og-brawler-bevy task 31).** Each `APlayerStart` location enters
+through `ueFrame::positionToSim` with `ueWorldAnchor::anchor()` (`UEFrameConversion-rationale.md` §3.1), so the seeded
+table holds og-simulation positions in the anchored sim frame, like the authored one it overwrites. The per-slot
+`[Ringout.spawnPoints]` rows print that table as it is (brawler state, design ruling Q9), each component with `%.4f` in
+metres: the resolution of the two centimetre decimals the line printed before og-sim-metres-yup's unit flip. The
+teleport seed of §2 (`teleportPos`, the capsule's location) enters through `ueFrame::positionToSim` with the anchor too.
+At the zero anchor both are `ueFrame::vectorToSim` bit for bit, ±0 included; until task 31 they called it directly.
 
 > ⛔ THE FALLBACK IS THE TABLE AS IT STANDS RIGHT NOW, which - because nothing else ever
 > writes it and this runs once - is exactly the authored default. So "fewer player starts than

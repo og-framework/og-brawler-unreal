@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 #if WITH_LOW_LEVEL_TESTS
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <random>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -15,6 +18,7 @@
 #define OGSIMULATIONUNREAL_API
 #include "OGSimulationUnreal/UEFrameConversion.h"
 #include "OGSimulationUnreal/UEFrameConversion.cpp"
+#include "OGSimulationUnreal/UEWorldAnchorConfig.h"
 #include "glm/ext/matrix_transform.hpp"
 #include "glm/geometric.hpp"
 #include "glm/gtc/quaternion.hpp"
@@ -329,6 +333,204 @@ TEST_CASE("UEFrameConversion.WindingRuleKeepsTheOutwardNormalAtBothInstantiation
 {
     checkWindingRule<UeCentimetres>();
     checkWindingRule<YMetres>();
+}
+
+namespace anchorTest
+{
+    constexpr size_t kRandomPositions = 1000000u;
+
+    double ulpOf(float value)
+    {
+        const float magnitude = std::fabs(value);
+        return static_cast<double>(std::nextafter(magnitude, std::numeric_limits<float>::infinity()))
+            - static_cast<double>(magnitude);
+    }
+
+    std::vector<double> zeroAndEdgeCentimetres()
+    {
+        return { 0.0, -0.0, 1.0, -1.0, 0.5, 100.0, -100.0, 1.0e-300, -1.0e-300, 4.9e-324, 123456.789, -1.0e6, 1.0e6, 0.01,
+            std::numeric_limits<double>::max(), -std::numeric_limits<double>::max() };
+    }
+
+    std::vector<float> zeroAndEdgeMetres()
+    {
+        return { 0.f, -0.f, 1.5f, -2.25f, 1.0e-4f, -3.19e-42f, 9999.f, -10000.f };
+    }
+}
+
+TEST_CASE("UEFrameConversion.Anchor.TheZeroAnchorIntoTheSimIsVectorToSimBitForBit", "[SimulationFrame][UEFrameConversion]")
+{
+    const WorldAnchor zero;
+    size_t compared = 0u;
+    const auto compare = [&zero, &compared](const FVector& v)
+    {
+        INFO("ue " << v.X << ", " << v.Y << ", " << v.Z);
+        REQUIRE(sameBits(YMetres::positionToSim(v, zero), YMetres::vectorToSim(v)));
+        REQUIRE(sameBits(YMetres::positionToSimD(v, zero), YMetres::vectorToSimD(v)));
+        REQUIRE(sameBits(UeCentimetres::positionToSim(v, zero), UeCentimetres::vectorToSim(v)));
+        ++compared;
+    };
+
+    const std::vector<double> edges = anchorTest::zeroAndEdgeCentimetres();
+    for (const double x : edges)
+        for (const double y : edges)
+            for (const double z : edges)
+                compare(FVector(x, y, z));
+
+    std::mt19937_64 generator(0x31a0e51u);
+    std::uniform_real_distribution<double> centimetres(-1.0e6, 1.0e6);
+    for (size_t i = 0; i < anchorTest::kRandomPositions; ++i)
+        compare(FVector(centimetres(generator), centimetres(generator), centimetres(generator)));
+    CHECK(compared == edges.size() * edges.size() * edges.size() + anchorTest::kRandomPositions);
+}
+
+TEST_CASE("UEFrameConversion.Anchor.TheZeroAnchorOutOfTheSimIsVectorToUeBitForBitWithEveryZeroSign", "[SimulationFrame][UEFrameConversion]")
+{
+    const WorldAnchor zero;
+    size_t compared = 0u;
+    size_t negativeZeros = 0u;
+    const auto compare = [&zero, &compared, &negativeZeros](const glm::vec3& p)
+    {
+        INFO("sim " << p.x << ", " << p.y << ", " << p.z);
+        const FVector anchored = YMetres::positionToUe(p, zero);
+        REQUIRE(sameBits(anchored, YMetres::vectorToUe(p)));
+        REQUIRE(sameBits(UeCentimetres::positionToUe(p, zero), UeCentimetres::vectorToUe(p)));
+        for (const double component : { anchored.X, anchored.Y, anchored.Z })
+            negativeZeros += component == 0.0 && std::signbit(component) ? 1u : 0u;
+        ++compared;
+    };
+
+    const std::vector<float> edges = anchorTest::zeroAndEdgeMetres();
+    for (const float x : edges)
+        for (const float y : edges)
+            for (const float z : edges)
+                compare(glm::vec3(x, y, z));
+    CHECK(negativeZeros == 3u * edges.size() * edges.size());
+
+    std::mt19937 generator(0x31a0e52u);
+    std::uniform_real_distribution<float> metres(-10000.f, 10000.f);
+    for (size_t i = 0; i < anchorTest::kRandomPositions; ++i)
+        compare(glm::vec3(metres(generator), metres(generator), metres(generator)));
+    CHECK(compared == edges.size() * edges.size() * edges.size() + anchorTest::kRandomPositions);
+}
+
+TEST_CASE("UEFrameConversion.Anchor.At30KmAUePositionRoundTripsWithinOneUlpOfTheSimValueAndLandsNearTheOrigin", "[SimulationFrame][UEFrameConversion]")
+{
+    const WorldAnchor anchor{ glm::dvec3(30000.0, 0.0, 30000.0) };
+    const FVector anchorUe = YMetres::positionToUe(glm::vec3(0.f), anchor);
+    REQUIRE(sameBits(anchorUe, FVector(-3.0e6, 3.0e6, 0.0)));
+    REQUIRE(sameBits(YMetres::positionToSim(anchorUe, anchor), glm::vec3(0.f)));
+
+    std::mt19937_64 generator(0x31a0e53u);
+    std::uniform_real_distribution<double> metres(-1000.0, 1000.0);
+    size_t checked = 0u;
+    double farthest = 0.0;
+    while (checked < 100000u)
+    {
+        const glm::dvec3 offset(metres(generator), metres(generator), metres(generator));
+        if (glm::length(offset) >= 1000.0)
+            continue;
+        const FVector ue = anchorUe + FVector(-100.0 * offset.z, 100.0 * offset.x, 100.0 * offset.y);
+        const glm::vec3 sim = YMetres::positionToSim(ue, anchor);
+        const FVector back = YMetres::positionToUe(sim, anchor);
+        INFO("ue " << ue.X << ", " << ue.Y << ", " << ue.Z << " sim " << sim.x << ", " << sim.y << ", " << sim.z);
+        const double simLength = glm::length(glm::dvec3(sim));
+        REQUIRE(simLength < 1000.0);
+        farthest = std::max(farthest, simLength);
+        REQUIRE(std::fabs(back.X - ue.X) <= 100.0 * anchorTest::ulpOf(sim.z));
+        REQUIRE(std::fabs(back.Y - ue.Y) <= 100.0 * anchorTest::ulpOf(sim.x));
+        REQUIRE(std::fabs(back.Z - ue.Z) <= 100.0 * anchorTest::ulpOf(sim.y));
+        ++checked;
+    }
+    CHECK(farthest > 990.0);
+}
+
+TEST_CASE("UEFrameConversion.Anchor.AnAnchoredTransformMovesOnlyItsTranslation", "[SimulationFrame][UEFrameConversion]")
+{
+    const WorldAnchor zero;
+    const WorldAnchor anchor{ glm::dvec3(30016.0, 5.0, -64.0) };
+    std::mt19937_64 generator(0x31a0e54u);
+    std::uniform_real_distribution<double> centimetres(-1.0e6, 1.0e6);
+    size_t compared = 0u;
+    for (const FQuat& rotation : seededRotations(0x31a0e55u, 2000u))
+    {
+        const FTransform transform(rotation, FVector(centimetres(generator), centimetres(generator), centimetres(generator)));
+        const glm::mat4 plain = YMetres::transformToSim(transform);
+        REQUIRE(sameBits(YMetres::transformToSim(transform, zero), plain));
+        const glm::mat4 anchored = YMetres::transformToSim(transform, anchor);
+        for (glm::length_t column = 0; column < 3; ++column)
+            REQUIRE(sameBits(glm::vec3(anchored[column]), glm::vec3(plain[column])));
+        REQUIRE(sameBits(glm::vec3(anchored[3]), YMetres::positionToSim(transform.GetTranslation(), anchor)));
+        ++compared;
+    }
+    CHECK(compared == 2000u);
+}
+
+TEST_CASE("UEFrameConversion.Anchor.AnAsymmetricAnchorWithADatumGivesTheHandComputedValueOnEveryAxisBothWays", "[SimulationFrame][UEFrameConversion]")
+{
+    const WorldAnchor anchor{ glm::dvec3(64.0, -12.0, -128.0) };
+
+    CHECK(sameBits(YMetres::positionToUe(glm::vec3(0.f), anchor), FVector(12800.0, 6400.0, -1200.0)));
+    CHECK(sameBits(YMetres::positionToUe(glm::vec3(1.5f, -0.25f, 2.f), anchor), FVector(12600.0, 6550.0, -1225.0)));
+    CHECK(sameBits(YMetres::positionToUe(glm::vec3(-64.f, 12.f, 128.f), anchor), FVector(0.0, -0.0, -0.0)));
+
+    CHECK(sameBits(YMetres::positionToSim(FVector(12800.0, 6400.0, -1200.0), anchor), glm::vec3(0.f)));
+    CHECK(sameBits(YMetres::positionToSim(FVector(0.0, 0.0, 0.0), anchor), glm::vec3(-64.f, 12.f, 128.f)));
+    CHECK(sameBits(YMetres::positionToSim(FVector(150.0, -250.0, 75.0), anchor), glm::vec3(-66.5f, 12.75f, 126.5f)));
+    CHECK(sameBits(YMetres::positionToSimD(FVector(150.0, -250.0, 75.0), anchor), glm::dvec3(-66.5, 12.75, 126.5)));
+
+    std::vector<FQuat> rotations = seededRotations(0x31a0e56u, 63u);
+    rotations.push_back(FQuat::Identity);
+    size_t translationsMatched = 0u;
+    for (const FQuat& rotation : rotations)
+    {
+        const glm::mat4 anchored = YMetres::transformToSim(FTransform(rotation, FVector(150.0, -250.0, 75.0)), anchor);
+        translationsMatched += sameBits(glm::vec3(anchored[3]), glm::vec3(-66.5f, 12.75f, 126.5f)) ? 1u : 0u;
+    }
+    CHECK(rotations.size() == 64u);
+    CHECK(translationsMatched == rotations.size());
+}
+
+TEST_CASE("UEFrameConversion.Anchor.TheIniValueIsParsedAndValidatedAsTheCApiValidatesTheManifest", "[SimulationFrame][UEFrameConversion]")
+{
+    using worldAnchorRange::AnchorFault;
+    const UEWorldAnchorSettings none = ueWorldAnchor::settingsOf(std::nullopt, std::nullopt);
+    CHECK(none.valid());
+    CHECK(sameBits(none.anchor.world, glm::dvec3(0.0)));
+    CHECK(none.rangeMetres == 4000.0);
+
+    const UEWorldAnchorSettings aligned = ueWorldAnchor::settingsOf(std::string("30016;0;29952"), std::string("30"));
+    CHECK(aligned.valid());
+    CHECK(sameBits(aligned.anchor.world, glm::dvec3(30016.0, 0.0, 29952.0)));
+    CHECK(aligned.rangeMetres == 30.0);
+    CHECK(ueWorldAnchor::settingsOf(std::string(" 64 , -12 , -128 "), std::string("0")).valid());
+    CHECK(ueWorldAnchor::settingsOf(std::string("64,-12,-128"), std::string("0")).rangeMetres == 4000.0);
+
+    const UEWorldAnchorSettings negativeZero = ueWorldAnchor::settingsOf(std::string("-0;-0.0;-0"), std::nullopt);
+    REQUIRE(negativeZero.valid());
+    CHECK(sameBits(negativeZero.anchor.world, glm::dvec3(0.0)));
+    CHECK(sameBits(YMetres::positionToSim(FVector(-0.0, 0.0, -0.0), negativeZero.anchor), YMetres::vectorToSim(FVector(-0.0, 0.0, -0.0))));
+    CHECK(sameBits(YMetres::positionToUe(glm::vec3(-0.f, -0.f, -0.f), negativeZero.anchor), YMetres::vectorToUe(glm::vec3(-0.f, -0.f, -0.f))));
+
+    const UEWorldAnchorSettings offGrid = ueWorldAnchor::settingsOf(std::string("30000,0,30000"), std::nullopt);
+    CHECK(offGrid.readable);
+    CHECK(offGrid.fault == AnchorFault::NotChunkAligned);
+    CHECK_FALSE(offGrid.valid());
+    CHECK(ueWorldAnchor::settingsOf(std::string("0,0.5,0"), std::nullopt).fault == AnchorFault::NotIntegerMetres);
+    CHECK(ueWorldAnchor::settingsOf(std::string("64.5;0;0"), std::nullopt).fault == AnchorFault::NotIntegerMetres);
+
+    for (const char* unreadable : { "", "1,2", "1,2,3,4", "a,b,c", "1,,3", "nan,0,0", "1e999,0,0" })
+    {
+        INFO("anchor text \"" << unreadable << "\"");
+        const UEWorldAnchorSettings settings = ueWorldAnchor::settingsOf(std::string(unreadable), std::nullopt);
+        CHECK_FALSE(settings.readable);
+        CHECK_FALSE(settings.valid());
+    }
+    for (const char* unreadable : { "-1", "nan", "inf", "4000m", "" })
+    {
+        INFO("range text \"" << unreadable << "\"");
+        CHECK_FALSE(ueWorldAnchor::settingsOf(std::nullopt, std::string(unreadable)).valid());
+    }
 }
 } // namespace ueFrameConversionTest
 

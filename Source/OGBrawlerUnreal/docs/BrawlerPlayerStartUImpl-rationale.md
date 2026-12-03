@@ -38,6 +38,12 @@ filter has to be in both places, and both use one predicate.
 (`SimulatableBrawlerTypes.h`; the seed writes only `spawnPoints`), so the two values are the same. If a level ever gets its
 own kill plane, this read must move to the session's value.
 
+**In the anchored sim frame (og-brawler-bevy task 31).** The start's location enters through `ueFrame::positionToSim` with
+`ueWorldAnchor::anchor()` (`UEFrameConversion-rationale.md` §3.1), as the ring-out seed's does
+(`BrawlerRosterUImpl-rationale.md` §1), so the filter and the seed still use one predicate on one value. The kill plane is
+a sim-frame height: with an anchor whose Y is not 0 it sits 5 m below the anchor's datum, not 5 m below Unreal's world
+origin. At the zero anchor the conversion is `vectorToSim` bit for bit, and nothing changes.
+
 ## 4. When every start is rejected
 
 The helper logs one `LogOGMgmt` Warning, `[Ringout.playerStart] no APlayerStart clears the kill plane ...`, with the

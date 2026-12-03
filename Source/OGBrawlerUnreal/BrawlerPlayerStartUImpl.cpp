@@ -6,6 +6,7 @@
 #include "OGBrawler/BrawlerRingoutSimulation.h"
 #include "OGSimulationUnreal/UEFrameConversion.h"
 #include "OGSimulationUnreal/UESimulationLogRoutes.h"
+#include "OGSimulationUnreal/UEWorldAnchorConfig.h"
 
 #include "Engine/PlayerStartPIE.h"
 #include "Engine/World.h"
@@ -34,7 +35,7 @@ AActor* brawlerPlayerStartUImpl::choosePlayerStart(AGameModeBase& gameMode, ACon
 			return playerStart;
 
 		FVector location = playerStart->GetActorLocation();
-		if (!brawlerRingout::spawnPointClearsKillPlane(ueFrame::vectorToSim(location), killPlaneHeight))
+		if (!brawlerRingout::spawnPointClearsKillPlane(ueFrame::positionToSim(location, ueWorldAnchor::anchor()), killPlaneHeight))
 		{
 			++rejectedCount;
 			continue;

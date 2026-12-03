@@ -7,6 +7,7 @@
 #include "OGSimulation/OGAssert.h"
 #include "OGSimulationUnreal/UESimulationLogRoutes.h"
 #include "OGSimulationUnreal/UEFrameConversion.h"
+#include "OGSimulationUnreal/UEWorldAnchorConfig.h"
 #include "OGBrawlerUnreal/OGBrawlerUECharacter.h"
 #include "OGBrawlerUnreal/OGBrawlerSimulatableComponent.h"
 
@@ -67,7 +68,7 @@ void BrawlerRosterUImpl::seedSpawnPointsFromLevel(UWorld& world, ENetMode netMod
 
 		brawlerRingout::LevelSpawnPoint placement;
 		placement.name     = TCHAR_TO_UTF8(*playerStart->GetName());
-		placement.position = ueFrame::vectorToSim(playerStart->GetActorLocation());
+		placement.position = ueFrame::positionToSim(playerStart->GetActorLocation(), ueWorldAnchor::anchor());
 		placements.push_back(std::move(placement));
 	}
 
@@ -143,7 +144,7 @@ void BrawlerRosterUImpl::onBodiesCreated(SimulatableBrawler& simulatable, AOGBra
         .edit<brawlerMovementSimulation::InitialConditions>();
     movementIC.teleportPending = 1u;
     movementIC.teleportPos     =
-        ueFrame::vectorToSim(character.GetCapsuleComponent()->GetComponentLocation());
+        ueFrame::positionToSim(character.GetCapsuleComponent()->GetComponentLocation(), ueWorldAnchor::anchor());
 
     if (isAuthority)
     {

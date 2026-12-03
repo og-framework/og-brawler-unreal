@@ -4,6 +4,7 @@
 #include "DAttackCircularVisualizationUImpl.h"
 #include "OGBrawlerUnreal/VizPaletteUImpl.h"
 #include "OGSimulationUnreal/UEFrameConversion.h"
+#include "OGSimulationUnreal/UEWorldAnchorConfig.h"
 #include "DrawDebugHelpers.h"
 
 namespace
@@ -12,17 +13,22 @@ namespace
 	{
 		return vizPaletteUImpl::vizColor(id);
 	}
+
+	FVector positionToUe(const glm::vec3& position)
+	{
+		return ueFrame::positionToUe(position, ueWorldAnchor::anchor());
+	}
 }
 
 void DAttackRendererFunctorUImpl::drawLine(glm::vec3 start, glm::vec3 end, unsigned int colorId, float thickness)  const
 {
-	DrawDebugLine(m_world, ueFrame::vectorToUe(start), ueFrame::vectorToUe(end), idToColor(colorId), false, -1.f, 0,
+	DrawDebugLine(m_world, positionToUe(start), positionToUe(end), idToColor(colorId), false, -1.f, 0,
 		static_cast<float>(ueFrame::lengthToUe(thickness)));
 }
 
 void DAttackRendererFunctorUImpl::drawCircleArc(glm::vec3 centerPosition, glm::vec3 direction, float radius, float angle, unsigned int colorId, float thickness) const
 {
-	DrawDebugCircleArc(m_world, ueFrame::vectorToUe(centerPosition), static_cast<float>(ueFrame::lengthToUe(radius)),
+	DrawDebugCircleArc(m_world, positionToUe(centerPosition), static_cast<float>(ueFrame::lengthToUe(radius)),
 		ueFrame::directionToUe(direction), angle, 10, idToColor(colorId), false, -1.f, 5,
 		static_cast<float>(ueFrame::lengthToUe(thickness)));
 }
@@ -39,7 +45,7 @@ void DAttackRendererFunctorUImpl::drawTriangle(glm::vec3 one, glm::vec3 two, glm
 
 	TArray<FVector> uVerts;
 	for (const glm::vec3& vert : verts)
-		uVerts.Add(ueFrame::vectorToUe(vert));
+		uVerts.Add(positionToUe(vert));
 
 	TArray<int32> fIndices;
 	for (unsigned int index : indices)
@@ -52,12 +58,12 @@ void DAttackRendererFunctorUImpl::drawTriangle(glm::vec3 one, glm::vec3 two, glm
 
 void DAttackRendererFunctorUImpl::drawPoint(glm::vec3 point) const
 {
-	DrawDebugSphere(m_world, ueFrame::vectorToUe(point), 50.f, 16, FColor::Red, false, 0.5f, 0);
+	DrawDebugSphere(m_world, positionToUe(point), 50.f, 16, FColor::Red, false, 0.5f, 0);
 }
 
 void DAttackRendererFunctorUImpl::drawSphere(glm::vec3 position, float radius, unsigned int colorId, float lifetime) const
 {
-	DrawDebugSphere(m_world, ueFrame::vectorToUe(position), static_cast<float>(ueFrame::lengthToUe(radius)), 16,
+	DrawDebugSphere(m_world, positionToUe(position), static_cast<float>(ueFrame::lengthToUe(radius)), 16,
 		idToColor(colorId), false, lifetime, 0);
 }
 
@@ -65,7 +71,7 @@ void DAttackRendererFunctorUImpl::drawSolidBox(glm::vec3 position, const glm::ma
 {
 	FTransform uTransform = ueFrame::transformToUe(glm::mat4(rotation));
 	FQuat uRotation = uTransform.GetRotation();
-	DrawDebugSolidBox(m_world, ueFrame::vectorToUe(position), ueFrame::halfExtentsToUe(extents), uRotation, idToColor(colorId),
+	DrawDebugSolidBox(m_world, positionToUe(position), ueFrame::halfExtentsToUe(extents), uRotation, idToColor(colorId),
 		false, -1.f, 0);
 }
 
@@ -75,7 +81,7 @@ void DAttackRendererFunctorUImpl::drawMesh(const std::vector<glm::vec3>& vertice
 	TArray<int32> uIndices;
 
 	for (const glm::vec3& vert : vertices)
-		uVertices.Add(ueFrame::vectorToUe(vert));
+		uVertices.Add(positionToUe(vert));
 
 	for (unsigned int index : indicies)
 		uIndices.Add(index);

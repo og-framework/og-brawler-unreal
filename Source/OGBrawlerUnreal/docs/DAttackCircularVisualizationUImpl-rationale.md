@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
+<!-- lint-external-ref: UEVizDrawListRenderer -- og-brawler-bevy task 36's planned renderer, not in the tree yet -->
 # DAttackCircularVisualizationUImpl — rationale
 
 Source: `Source/OGBrawlerUnreal/DAttackCircularVisualizationUImpl.cpp` (the declarations are in
@@ -12,6 +13,18 @@ arguments to Unreal's frame and units (`ueFrame::`) and calls one `DrawDebug*` f
 `UOGBrawlerSimulatableComponent::TickComponent` makes one per tick and passes it to each world-space visualization it
 runs (the radial, aim, projectile, movement, target and block-prediction visualizations; the input-history display
 draws on the HUD instead).
+
+**Positions leave through the world anchor (og-brawler-bevy task 31).** A point argument is a sim-frame position, so it
+goes out through `WorldAnchor::toWorld` before the axis and unit map: the file's one helper, `positionToUe` (anonymous
+namespace), calls `ueFrame::positionToUe` with `ueWorldAnchor::anchor()` (`UEFrameConversion-rationale.md` §3.1). Its
+eight sites are the line's two ends, the arc's centre, the triangle's vertices, the point, the sphere's centre, the solid
+box's centre and the mesh's vertices. Lengths (thickness, radii), the arc's direction, the box's extents and its rotation
+are not positions and keep their `ueFrame` conversions. One helper, so that og-brawler-bevy task 36, which moves these draw
+calls into `UEVizDrawListRenderer`, moves the conversion with them. At the zero anchor the helper is `ueFrame::vectorToUe`
+bit for bit, ±0 included.
+
+`DAttackCircleUImplementation.cpp` draws with three unanchored `vectorToUe` calls, but nothing calls it (og-brawler-bevy's
+R2 report §1), so task 31 recorded it and did not convert it.
 
 ## 2. Colours
 
