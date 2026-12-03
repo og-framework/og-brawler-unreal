@@ -188,16 +188,17 @@ void UOGBrawlerInputCollectionComponent::refreshGameThreadCaches(AOGBrawlerUECha
 	if (localPlayer != nullptr && localPlayer->IsPrimaryPlayer() && pc->GetMousePosition(cursorX, cursorY))
 		m_input.noteCursor(glm::vec2(cursorX, cursorY));
 
-	FVector worldLocation;
-	FVector worldDirection;
-	pc->DeprojectMousePositionToWorld(worldLocation, worldDirection);
+	FVector worldLocation = FVector::ZeroVector;
+	FVector worldDirection = FVector::ZeroVector;
+	const bool cursorRayFound = pc->DeprojectMousePositionToWorld(worldLocation, worldDirection);
 
 	const UOGBrawlerSimulatableComponent* const simulatable = ch->getBrawlerSimulatable();
 	const std::optional<BrawlerVizGround> ground =
 		simulatable != nullptr ? simulatable->vizGround() : std::optional<BrawlerVizGround>();
 	const FVector planePoint  = ch->GetCapsuleComponent()->GetComponentTransform().GetTranslation();
-	m_input.setMouseAim(brawlerInputCollection::mouseAimOnGround<UeAimFrame>(toAimPlaneVector(worldLocation),
-		toAimPlaneVector(worldDirection), toAimPlaneVector(planePoint),
+	// ⛔G-05  docs/OGBrawlerInputCollectionComponent-guards.md
+	m_input.setMouseAim(brawlerInputCollection::mouseAimFromCursorRay<UeAimFrame>(cursorRayFound,
+		toAimPlaneVector(worldLocation), toAimPlaneVector(worldDirection), toAimPlaneVector(planePoint),
 		ground.has_value() ? std::optional<glm::vec3>(ground->guardUp) : std::optional<glm::vec3>()));
 }
 

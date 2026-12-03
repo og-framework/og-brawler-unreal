@@ -116,3 +116,30 @@ Look action as the signal, the latch stops clearing once the viewport releases m
 frames (no primary cursor) keep the latch. The capture behaviour is task 13's finding, not re-read in the engine.
 
 **What breaks if the tag moves.** Nothing mechanical.
+
+---
+
+## G-05 — the mouse aim takes the deprojection's result
+
+**Site:** the `m_input.setMouseAim(brawlerInputCollection::mouseAimFromCursorRay<UeAimFrame>(cursorRayFound, ...))`
+statement in `refreshGameThreadCaches`.
+
+Added by og-brawler-bevy task 79 (2026-12-03); there was no comment in source before it.
+
+⛔ **Do not drop `cursorRayFound` (pass `true`, or call og-brawler's `mouseAimOnGround` with the ray instead), and do
+not leave `worldLocation` and `worldDirection` uninitialized.** When the player controller's
+`DeprojectMousePositionToWorld` cannot read the mouse position it returns `false` and writes neither output.
+
+**Consequence.** Without the result, a frame with no cursor over the viewport projects whatever the two locals held.
+The mouse aim is packed into the `PlayerInput` and sent, so the brawler's attacks go in that direction. og-brawler-bevy's
+gate 18 (UE-EQ2) saw it: on the packaged client an idle second local player, with the cursor parked off the window,
+flipped between aiming sideways (about 90° from forward) and about straight back, 4 to 6 times a run.
+
+**Checked (2026-12-03), in the engine's source.** The player controller's `DeprojectMousePositionToWorld` returns
+`false` without a write when the game viewport client's `GetMousePosition` fails, which it does when no mouse is
+attached or the viewport reports a negative mouse position; when the deprojection itself fails afterwards
+(UGameplayStatics::DeprojectScreenToWorld), it zeroes both outputs. og-brawler-tests'
+`BrawlerInputCollection.ACursorRayNotFoundGivesNoMouseAimAndTheCameraForwardAim` pins og-brawler's side: no ray gives a
+zero aim, and the aim falls back to the camera's flat forward.
+
+**What breaks if the tag moves.** Nothing mechanical. The test covers og-brawler's check, not this call.

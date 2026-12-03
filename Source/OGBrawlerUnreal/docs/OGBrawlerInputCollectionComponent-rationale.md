@@ -130,8 +130,12 @@ length: the staged last aim, `buildAimDirection`, and the aim of both builds. On
 * **No player controller:** a zero mouse aim, and return.
 * **The cursor** is shown unless look mode is on (`SetShowMouseCursor`); in look mode the mouse aim is zero, and return.
 * **The cursor latch:** the primary local player's cursor position goes to og-brawler's `noteCursor` (guard G-04).
-* **The mouse aim:** the mouse is deprojected to a world ray, and og-brawler's `mouseAimOnGround` intersects it with the
-  character's ground plane through the capsule centre, with the guard body's up (`UOGBrawlerSimulatableComponent::vizGround`)
+* **The mouse aim:** the mouse is deprojected to a world ray, into two locals that start at zero, and og-brawler's
+  `mouseAimFromCursorRay` takes the deprojection's result with the ray (guard G-05). When the deprojection fails (the
+  viewport has no mouse position, for example while the cursor has never been over the window) the mouse aim is zero,
+  so `stickRouting::aimDirection` falls back to the camera's flat forward unless a stick or a held aim decides it
+  (og-brawler-bevy task 79, 2026-12-03; gate 18 found the unchecked call). Otherwise it calls `mouseAimOnGround`, which
+  intersects the ray with the character's ground plane through the capsule centre, with the guard body's up (`UOGBrawlerSimulatableComponent::vizGround`)
   as the ground, or world up without a bound character. `UeAimFrame` keeps the arithmetic in Unreal axes and centimetres:
   `toAimPlaneVector` passes the engine's doubles unchanged, the plane normal is the ground's up converted to Unreal axes
   (`ueFrame::directionToUe`) or `FVector(0, 0, 1)`, and `aimOffsetToSim` converts the hit offset to og-simulation axes
