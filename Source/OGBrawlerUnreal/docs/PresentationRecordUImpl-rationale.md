@@ -61,10 +61,21 @@ and then the indices.
 
 A HUD call's tick group is `kNotTicked`: the HUD draws from the viewport, outside the tick groups.
 
+A `HudSection` of kind `JoinScreen` carries one more field after the others, `joinScreen`, a `JoinScreenView`: what
+the join screen's draw reads from `brawlerJoinScreen::JoinScreenModel` (the list rows, the focus, the field's text and
+the text before its cursor, whether it accepts input, the status line's tone and two lines) and the build label it was
+given. Its `scale` is `joinScreenUImpl::scale()`. `joinScreenViewOf` fills the view from the model, so the HUD's
+recorder block and the view cannot disagree on where a value comes from (og-brawler-bevy task 37a, 2026-12-03). The
+field is written only for that kind, so every other section's line is unchanged and `kFormatVersion` stays 1. A
+join-screen line written before this field existed does not decode; no kept recording has one, because the replay did
+not draw the join screen then and no front-end session was recorded.
+
 ## 4. The size tripwires
 
 Each serialized struct that this header does not own (the camera's settings, input and state, the iso framing
 settings, the controls HUD's input, the scoreboard row) has a `static_assert` on its size beside its `fields` visitor.
+The join screen's view is this header's own, but it copies three og-brawler structs (`JoinListEntry`, `JoinFocus`,
+`JoinStatusLine`), so those have the same tripwire beside `joinScreenViewOf`.
 A field added to one of them changes its size and stops the build at that line, with a message that says to give the
 field a place in `fields`. Without it, the recorder would drop the new field silently, and a replay would pass while
 the field was ignored.

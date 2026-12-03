@@ -38,6 +38,11 @@ namespace brawlerJoinScreen
 class JoinScreenModel;
 }
 
+namespace hudDrawList
+{
+class HudDrawList;
+}
+
 UCLASS()
 class AOGBrawlerUEHUD : public AHUD
 {
@@ -189,7 +194,8 @@ private:
 	// Silently draws nothing when this is not the first local player's HUD, when there is
 	// no manager, or when no character exists yet; each of those is an ordinary frame.
 	// ⛔ EVERY LAYOUT NUMBER, THE ORDERING AND BOTH CLAMPS COME FROM PURE CODE. This holds
-	//   the canvas calls and the gather, and decides no geometry of its own.
+	//   the gather and draws og-brawler's HUD draw list (Presentation/HudDrawList.h), and
+	//   decides no geometry of its own.
 	void drawScoreboard();
 
 	// The controls indicator and its legend [og-brawler-controls-hud task 4]: one row per
@@ -198,8 +204,9 @@ private:
 	// and the help text for the active scheme and the camera opens below. Silently draws
 	// nothing when this is not the first local player's HUD or when that player has no
 	// brawler yet.
-	// ⛔ EVERY STRING, INK AND POSITION COMES FROM THE PURE HEADER (BrawlerControlsHud.h).
-	//   This holds the canvas calls and measures text for the backdrops, nothing more.
+	// ⛔ EVERY STRING, INK AND POSITION COMES FROM THE PURE HEADER (BrawlerControlsHud.h),
+	//   laid out and measured by og-brawler's Presentation/HudDrawList.h. This holds the
+	//   gather and draws the list, nothing more.
 	// Rationale: Source/OGBrawlerUnreal/docs/ControlsHud-rationale.md.
 	void drawControlsHud();
 
@@ -214,6 +221,11 @@ private:
 	// Text and visibility come from the pure og-brawler header; drawn by the first local
 	// player's HUD only. Rationale: Source/OGBrawlerUnreal/docs/JoinScreen-rationale.md.
 	void drawLocalPlayerLimitNotice();
+
+	struct HudTextMeasure;
+	struct HudCanvasDraw;
+
+	void drawHudList(const hudDrawList::HudDrawList& list, const HudTextMeasure& measure);
 
 #if !UE_BUILD_SHIPPING
 	void GetTextSize(const FString& Text, float& OutWidth, float& OutHeight, UFont* Font = NULL, float Scale = 1.f) const;

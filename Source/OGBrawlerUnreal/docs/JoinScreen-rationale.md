@@ -42,7 +42,7 @@ tier), and to the `Source/OGBrawlerUnreal` files that turn it into a front-end
 | `OGBrawlerFrontEndGameMode.h` / `OGBrawlerFrontEndGameMode.cpp` | decides whether this world is the front-end |
 | `OGBrawlerJoinSessionSubsystem.h` / `OGBrawlerJoinSessionSubsystem.cpp` | holds the model for the whole process, travels, hears success and failure |
 | `OGBrawlerGameViewportClient.h` / `OGBrawlerGameViewportClient.cpp` | typed characters, keys and gamepad buttons while the screen is up |
-| `OGBrawlerUEHUD.cpp` (`drawJoinScreen`) | the canvas calls |
+| `OGBrawlerUEHUD.cpp` (`drawJoinScreen`) | draws og-brawler's HUD draw list (`hudDrawList::appendJoinScreen`, `OGBrawler/Presentation/HudDrawList.h`) |
 | `Config/DefaultEngine.ini` | three lines that select the GameMode and the viewport client |
 | `OGBrawlerUEGameMode.cpp` (`InitGame`) | the server's admission caps (§15) |
 
@@ -235,7 +235,8 @@ travel. Example: `OGBrawlerUnrealClient.exe -OGFrontEndAddress=127.0.0.1:7777`.
 `AOGBrawlerUEHUD::DrawHUD` asks `UOGBrawlerJoinSessionSubsystem::forShownFrontEnd` first. While the
 front-end is shown it draws only the join screen and returns: the front-end has no character, no
 simulation manager and no match. In every other world the cost is the null check. `drawJoinScreen`
-places everything from `placedJoinScreenLayout`: the backdrop, the title, the build line, one row per
+hands the model to og-brawler's `hudDrawList::appendJoinScreen` (og-brawler-bevy task 37a) and draws
+the list it returns; the list places everything from `placedJoinScreenLayout`: the backdrop, the title, the build line, one row per
 list entry ("This PC" shows its address beside the label), the field with a caret measured from
 `textBeforeCursor`, the Join button, the two status lines in the tone's ink and the hint. The focused
 row gets a bar at its left edge as well as the focus ink, so focus does not rest on colour alone.
@@ -299,7 +300,8 @@ the key is not handled and goes to the engine as before.
 compares the local-player count before and after `UGameplayStatics::CreatePlayer`. An unchanged count
 at the limit means the player was refused, and the subsystem then records the time and the limit.
 `AOGBrawlerUEHUD` draws `localPlayerLimitNoticeText(limit)` near the top of the screen while
-`localPlayerLimitNoticeVisible` holds (4 s), from the first local player's HUD only.
+`localPlayerLimitNoticeVisible` holds (4 s), from the first local player's HUD only; og-brawler's
+`hudDrawList::appendLocalPlayerNotice` lays it out.
 ⚠ `CreatePlayer`'s return value cannot decide it. On a network client it returns null **even on
 success**, because the server spawns the new player's controller and it arrives later. The first
 version tested the return value and showed the notice for the successful 4th player (measured).

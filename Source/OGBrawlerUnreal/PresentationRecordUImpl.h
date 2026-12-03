@@ -3,6 +3,7 @@
 // docs/PresentationRecordUImpl-rationale.md
 
 #include "OGBrawler/BrawlerControlsHud.h"
+#include "OGBrawler/BrawlerJoinScreen.h"
 #include "OGBrawler/BrawlerScoreboardVisualization.h"
 #include "OGBrawler/DAttackCamera.h"
 #include "OGBrawler/Presentation/VizDrawList.h"
@@ -109,6 +110,66 @@ void fields(IO& io, brawlerScoreboardVisualization::ScoreboardRow& v)
 {
 	io(v.characterId); io(v.score); io(v.isDead); io(v.ticksUntilRespawn); io(v.swatch.r); io(v.swatch.g);
 	io(v.swatch.b);
+}
+
+struct JoinScreenRow
+{
+	std::string label;
+	std::string address;
+	bool isThisPc = false;
+};
+
+template <typename IO>
+void fields(IO& io, JoinScreenRow& v)
+{
+	io(v.label); io(v.address); io(v.isThisPc);
+}
+
+struct JoinScreenView
+{
+	std::string buildLabel;
+	std::vector<JoinScreenRow> rows;
+	brawlerJoinScreen::JoinFocusArea focusArea = brawlerJoinScreen::JoinFocusArea::List;
+	std::uint64_t focusListIndex = 0u;
+	std::string fieldText;
+	std::string textBeforeCursor;
+	bool acceptsInput = false;
+	brawlerJoinScreen::JoinStatusTone statusTone = brawlerJoinScreen::JoinStatusTone::Prompt;
+	std::string statusHeadline;
+	std::string statusDetail;
+};
+
+template <typename IO>
+void fields(IO& io, JoinScreenView& v)
+{
+	io(v.buildLabel); io(v.rows); io(v.focusArea); io(v.focusListIndex); io(v.fieldText); io(v.textBeforeCursor);
+	io(v.acceptsInput); io(v.statusTone); io(v.statusHeadline); io(v.statusDetail);
+}
+
+static_assert(sizeof(brawlerJoinScreen::JoinListEntry) == 72u,
+	"presentationRecord: JoinListEntry changed size; give its new field a place in JoinScreenRow and joinScreenViewOf()");
+static_assert(sizeof(brawlerJoinScreen::JoinFocus) == 16u,
+	"presentationRecord: JoinFocus changed size; give its new field a place in JoinScreenView and joinScreenViewOf()");
+static_assert(sizeof(brawlerJoinScreen::JoinStatusLine) == 72u,
+	"presentationRecord: JoinStatusLine changed size; give its new field a place in JoinScreenView and joinScreenViewOf()");
+
+inline JoinScreenView joinScreenViewOf(const brawlerJoinScreen::JoinScreenModel& model, std::string_view buildLabel)
+{
+	JoinScreenView view;
+	view.buildLabel = std::string(buildLabel);
+	for (const brawlerJoinScreen::JoinListEntry& entry : model.listEntries())
+		view.rows.push_back(JoinScreenRow{ entry.label, entry.address, entry.isThisPc });
+	const brawlerJoinScreen::JoinFocus focus = model.focus();
+	view.focusArea = focus.area;
+	view.focusListIndex = focus.listIndex;
+	view.fieldText = model.field().text();
+	view.textBeforeCursor = std::string(model.field().textBeforeCursor());
+	view.acceptsInput = model.acceptsInput();
+	const brawlerJoinScreen::JoinStatusLine status = model.statusLine(buildLabel);
+	view.statusTone = status.tone;
+	view.statusHeadline = status.text.headline;
+	view.statusDetail = status.text.detail;
+	return view;
 }
 
 struct LinearColor
@@ -361,6 +422,7 @@ struct HudSection
 	std::vector<brawlerScoreboardVisualization::ScoreboardRow> rows;
 	brawlerControlsHud::ControlsHudInput controls{};
 	std::string notice;
+	JoinScreenView joinScreen;
 };
 
 template <typename IO>
@@ -368,6 +430,8 @@ void fields(IO& io, HudSection& v)
 {
 	fields(io, v.where); io(v.section); io(v.scale); io(v.backgroundAlpha); io(v.rows); fields(io, v.controls);
 	io(v.notice);
+	if (v.section == HudSectionKind::JoinScreen)
+		fields(io, v.joinScreen);
 }
 
 struct HudMeasure

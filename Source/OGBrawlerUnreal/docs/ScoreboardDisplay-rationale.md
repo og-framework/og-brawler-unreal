@@ -13,7 +13,9 @@ Companion to the pure `og-brawler` header that holds the board's logic —
 `Source/OGBrawlerUnreal` files that gate, gather and draw it:
 `Source/OGBrawlerUnreal/ScoreboardVisualizationUImpl.h`,
 `Source/OGBrawlerUnreal/ScoreboardVisualizationUImpl.cpp` and
-`Source/OGBrawlerUnreal/OGBrawlerUEHUD.cpp`.
+`Source/OGBrawlerUnreal/OGBrawlerUEHUD.cpp`. Since og-brawler-bevy task 37a the canvas calls'
+arguments are laid out by og-brawler's `OGBrawler/Presentation/HudDrawList.h`
+(`hudDrawList::appendScoreboard`), and the HUD draws that list.
 **The source files carry the guards; this file carries the reasoning.**
 
 Sibling document: `Source/OGBrawlerUnreal/docs/InputHistoryDisplay-rationale.md`, which
@@ -68,11 +70,12 @@ untested logic; it is the reason the split falls exactly where it does.
 | whether column three says anything | `scoreboardRowDrawsCountdown` | yes |
 | **which colour a row's swatch draws** | `scoreboardRowSwatch` | yes |
 | **column one's rectangle** | `scoreboardSwatchRect` | yes |
+| **every canvas call's arguments, as a draw list** | `hudDrawList::appendScoreboard` | yes |
 | **which characters exist** | `gatherScoreboardRows` | no |
 | **each character's actual tint** | `gatherScoreboardRows` | no |
 | **which tick the countdown is measured against** | `displayTick` | no |
 | **three CVar registrations** | `ScoreboardVisualizationUImpl.cpp` | no |
-| **canvas calls** | `AOGBrawlerUEHUD::drawScoreboard` | no |
+| **canvas calls** | `AOGBrawlerUEHUD::drawHudList` | no |
 
 Everything in the bottom four rows is a question only UE can answer. Nothing in them
 decides a number: the UE layer produces five plain fields per row and a tick, and hands
@@ -360,7 +363,7 @@ the check:
 
 ⛔ **The alpha default being exactly zero is not cosmetic.** The help string and the pure
 header's own rule both describe the shipped board as having **no** backdrop, and the
-`> 0.f` branch in `AOGBrawlerUEHUD::drawScoreboard` is what makes that true. A non-zero
+`> 0.f` branch in `hudDrawList::appendScoreboard` is what makes that true. A non-zero
 default would start drawing a rectangle every frame while both sentences still said it did
 not.
 
@@ -414,9 +417,11 @@ centre for a whole session, so `placedScoreboardLayout` takes `rowCount`.
 ## 6. The draw — canvas calls and one thing that drifts
 
 `AOGBrawlerUEHUD::drawScoreboard` iterates nothing, sorts nothing, and decides no origin,
-row height or column edge. Per row it makes **one `AHUD::DrawRect` — the colour swatch —
-and at most two `AHUD::DrawText` calls**, and the whole board makes at most one further
-`AHUD::DrawRect` for the backdrop.
+row height or column edge. Since og-brawler-bevy task 37a it hands the gathered rows to
+og-brawler's `hudDrawList::appendScoreboard` and draws the list it returns, one canvas call
+per entry. Per row the list holds **one rectangle — the colour swatch — and at most two
+texts**, so the HUD makes one `AHUD::DrawRect` and at most two `AHUD::DrawText` calls per
+row, and the whole board at most one further `AHUD::DrawRect` for the backdrop.
 
 ⚠ **That count changed with task 10, and so did its shape**: column one used to be a third
 `AHUD::DrawText` printing the raw character id. It is now a rectangle, so the per-row call
@@ -539,7 +544,8 @@ that code, not of its current contents.
    swatch's policy is `scoreboardRowSwatch`, its geometry `scoreboardSwatchRect`.
 4. `Source/OGBrawlerUnreal/ScoreboardVisualizationUImpl.h` and `.cpp` — the three
    registrations, the accessors and the gather.
-5. `Source/OGBrawlerUnreal/OGBrawlerUEHUD.cpp`, `drawScoreboard` — the canvas calls.
+5. `OGBrawler/Presentation/HudDrawList.h`, `appendScoreboard` — the canvas calls' arguments.
+6. `Source/OGBrawlerUnreal/OGBrawlerUEHUD.cpp`, `drawScoreboard` — the gather call and the draw.
 
 ⚠ **Items 3 and 4 carry a licence header, a docs pointer and code.** The reasoning that used
 to sit in their banners is in items 1 and 2; do not expect to find it at the declaration.

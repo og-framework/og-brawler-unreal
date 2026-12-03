@@ -116,7 +116,8 @@ already follow any context they are given (the pure header's rebinding test pins
 
 ## 5. The draw
 
-`OGBrawlerUEHUD.cpp` :: `AOGBrawlerUEHUD::DrawHUD`, `AOGBrawlerUEHUD::drawControlsHud`
+`OGBrawlerUEHUD.cpp` :: `AOGBrawlerUEHUD::DrawHUD`, `AOGBrawlerUEHUD::drawControlsHud`; og-brawler's
+`OGBrawler/Presentation/HudDrawList.h` :: `hudDrawList::appendControlsHud`
 
 **Order in `AOGBrawlerUEHUD::DrawHUD`.** While the front-end join screen is up, it is drawn alone and
 `AOGBrawlerUEHUD::DrawHUD` returns early, so the controls HUD shows only in a match (user ruling R5).
@@ -131,7 +132,9 @@ on top. Fitting both is not a goal of this display.
 controller is `inputHistoryVisualizationUImpl::firstLocalPlayerController`, each couch co-op player's
 HUD would stack the same panel on one screen. With it, co-op shows the one shared panel of ruling R1.
 
-**Inside `AOGBrawlerUEHUD::drawControlsHud`**, in this order:
+**Inside `AOGBrawlerUEHUD::drawControlsHud`**, step 1 is the HUD's; steps 2 to 5 are og-brawler's
+`hudDrawList::appendControlsHud` (og-brawler-bevy task 37a), which lays the panel out into a HUD draw
+list that `AOGBrawlerUEHUD::drawHudList` then draws, one canvas call per entry, in this order:
 
 1. gather the input; return if there is none;
 2. build the rows and the legend lines from the pure header, with the layout scaled by
@@ -149,8 +152,9 @@ HUD would stack the same panel on one screen. With it, co-op shows the one share
    `brawlerControlsHud::legendLineTopY` in the Normal ink. An empty line is the model's section break:
    it keeps its slot and draws nothing.
 
-The measured widths are the only numbers the HUD makes, and they can only widen a backdrop; no
-column moves. This follows the pure rationale's rule that the UE layer decides no geometry beyond
+The measured widths are the only numbers the draw list's layout makes beyond the pure header's, and
+they can only widen a backdrop; no column moves. The measure is Unreal's `AHUD::GetTextSize`, handed
+to the layout as its `TextMeasure`. This follows the pure rationale's rule that the UE layer decides no geometry beyond
 measuring text. Whether the columns fit the small font is a G1 check (the pure rationale §6).
 
 The HUD holds only const pointers to what it reads (the controller, the character, its input

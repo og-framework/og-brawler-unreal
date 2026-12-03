@@ -3,9 +3,12 @@
 #include "OGBrawlerUnreal/OGBrawlerUEHUD.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Engine/Canvas.h"
@@ -21,6 +24,10 @@
 #include "OGBrawlerUnreal/ScoreboardVisualizationUImpl.h"
 #include "OGBrawlerUnreal/OGBrawlerSimulationManager.h"
 #include "OGBrawlerUnreal/PresentationRecorderUImpl.h"
+
+#include "OGBrawler/Presentation/HudDrawList.h"
+
+#include "glm/vec2.hpp"
 
 #if OG_PRESENTATION_RECORDER
 #include "Engine/Font.h"
@@ -360,6 +367,94 @@ void AOGBrawlerUEHUD::DrawRect(FLinearColor RectColor, float ScreenX, float Scre
 	Super::DrawRect(RectColor, ScreenX, ScreenY, ScreenW, ScreenH);
 }
 #endif
+
+namespace
+{
+
+UFont* hudFontOf(std::uint32_t font)
+{
+	return (font == hudDrawList::kHudSmallFont && GEngine != nullptr) ? GEngine->GetSmallFont() : nullptr;
+}
+
+FLinearColor linearColorOf(const hudDrawList::HudColor& color)
+{
+	return FLinearColor(color.r, color.g, color.b, color.a);
+}
+
+} // namespace
+
+struct AOGBrawlerUEHUD::HudTextMeasure
+{
+	const AOGBrawlerUEHUD& hud;
+	const hudDrawList::HudDrawList& list;
+#if OG_PRESENTATION_RECORDER
+	mutable std::vector<std::pair<std::size_t, presentationRecord::HudMeasure>> pending;
+#endif
+
+	glm::vec2 size(std::string_view text, std::uint32_t font, float scale) const
+	{
+		const FString measured = joinScreenUImpl::toFString(text);
+		UFont* const measuredFont = hudFontOf(font);
+		float width = 0.f;
+		float height = 0.f;
+		hud.AHUD::GetTextSize(measured, width, height, measuredFont, scale);
+#if OG_PRESENTATION_RECORDER
+		if (presentationRecorderUImpl::active())
+		{
+			presentationRecord::HudMeasure record;
+			record.text = presentationRecorderUImpl::utf8Of(measured);
+			record.font = recordedFontName(measuredFont);
+			record.scale = scale;
+			record.width = width;
+			record.height = height;
+			pending.emplace_back(list.commands().size(), std::move(record));
+		}
+#endif
+		return glm::vec2(width, height);
+	}
+};
+
+struct AOGBrawlerUEHUD::HudCanvasDraw
+{
+	AOGBrawlerUEHUD& hud;
+
+	void rect(const hudDrawList::HudRect& rect)
+	{
+		hud.DrawRect(linearColorOf(rect.color), rect.x, rect.y, rect.width, rect.height);
+	}
+
+	void line(const hudDrawList::HudLine& line)
+	{
+		hud.DrawLine(line.startX, line.startY, line.endX, line.endY, linearColorOf(line.color), line.thickness);
+	}
+
+	void text(const hudDrawList::HudText& text, std::string_view bytes)
+	{
+		hud.DrawText(joinScreenUImpl::toFString(bytes), linearColorOf(text.color), text.x, text.y, hudFontOf(text.font),
+			text.scale);
+	}
+};
+
+void AOGBrawlerUEHUD::drawHudList(const hudDrawList::HudDrawList& list, const HudTextMeasure& measure)
+{
+	HudCanvasDraw draw{ *this };
+#if OG_PRESENTATION_RECORDER
+	std::size_t written = 0u;
+#endif
+	for (std::size_t index = 0u; index <= list.commands().size(); ++index)
+	{
+#if OG_PRESENTATION_RECORDER
+		for (; written < measure.pending.size() && measure.pending[written].first == index; ++written)
+		{
+			presentationRecord::HudMeasure record = measure.pending[written].second;
+			record.where = placeHudCall(GetWorld());
+			presentationRecorderUImpl::write(record);
+		}
+#endif
+		if (index < list.commands().size())
+			hudDrawList::drawCommand(list, index, draw);
+	}
+}
 
 void AOGBrawlerUEHUD::DrawHUD()
 {
@@ -1205,95 +1300,12 @@ void AOGBrawlerUEHUD::drawScoreboard()
 	}
 #endif
 
-	// One call, so the scale cannot be applied after the placement: the layout arrives
-	// already scaled AND already placed against this frame's own viewport.
-	// ⛔ THE BOARD IS FLUSH RIGHT AND VERTICALLY CENTRED ON ITS DRAWN HEIGHT, and none of
-	//   that is decided here -- `rowCount` is in the signature precisely because the
-	//   centring is on the rows that exist, not on the eight a full board reserves.
-	const ScoreboardLayout layout = placedScoreboardLayout(ScoreboardLayout{},
-		scoreboardVisualizationUImpl::scale(), rows.size(),
-		static_cast<float>(Canvas->SizeX), static_cast<float>(Canvas->SizeY));
-
-	const std::size_t drawnRows = scoreboardDrawnRowCount(layout, rows.size());
-
-	// ⛔ A FULLY TRANSPARENT BACKDROP IS NOT DRAWN. Zero is the shipped default, and an
-	//   invisible rectangle is still a canvas call on every frame the board is up.
-	const float backgroundAlpha = scoreboardVisualizationUImpl::backgroundAlpha();
-	if (backgroundAlpha > 0.f)
-	{
-		DrawRect(FLinearColor(kScoreboardBackdropInk.r, kScoreboardBackdropInk.g,
-			         kScoreboardBackdropInk.b, backgroundAlpha),
-			layout.originX, layout.originY,
-			layout.rowWidth, scoreboardHeight(layout, drawnRows));
-	}
-
-	UFont* const font = GEngine->GetSmallFont();
-
-	for (std::size_t slot = 0u; slot < drawnRows; ++slot)
-	{
-		const ScoreboardRow& row = rows[slot];
-
-		// ⛔ KEYED ON A BOOL, and the selector is the pure header's. This method names no
-		//   colour of its own, which is what keeps the board outside
-		//   `palette_legend_lint.ps1`'s enum-keyed-palette scope.
-		const ScoreboardInk ink = scoreboardRowInk(row.isDead);
-		const FLinearColor  color(ink.r, ink.g, ink.b, 1.f);
-
-		const float textY = scoreboardRowTopY(layout, slot) + layout.textOffsetY;
-
-		// ⛔ `layout.textScale` REACHES EVERY DrawText AND EVERY GetTextSize BELOW.
-		//   `GetSmallFont()` is fixed-size, so a scale that reached only the geometry would
-		//   give a bigger box holding the same tiny glyphs -- and a measure that omitted it
-		//   would place each right-aligned column further out of alignment the larger the
-		//   board got, which is invisible at the default scale most runs use.
-
-		// Column 1 [ringout task 10] -- the fighter's COLOUR SWATCH, where the raw id used
-		// to be drawn as text. A filled rectangle, so unlike columns two and three it needs
-		// no font and no measure.
-		// ⛔ THE COLOUR IS THE ROW'S OWN, THROUGH THE PURE SELECTOR, and the selector is
-		//   deliberately independent of `row.isDead`: a dead fighter's swatch is its full
-		//   tint, because a row is most in need of identifying while its owner is counting
-		//   down. Status is carried by the text ink above and by column three below -- two
-		//   cues, neither of them the identity channel. The argument is written out at
-		//   `scoreboardRowSwatch`.
-		// ⛔ `row.characterId` HAS NOT LEFT THE ROW. It is still the key the gather joined
-		//   this row on and still the key the rows were ordered by, so two peers show the
-		//   same player in the same row. It simply is not DRAWN any more.
-		// ⛔ EVERY ONE OF THESE FOUR NUMBERS IS THE PURE HEADER'S. This method computes no
-		//   geometry, here least of all: the swatch's height is derived from the row height
-		//   and the inset, and deriving it here would be the only arithmetic in the file.
-		const ScoreboardInk       swatch     = scoreboardRowSwatch(row);
-		const ScoreboardSwatchRect swatchRect = scoreboardSwatchRect(layout, slot);
-		DrawRect(FLinearColor(swatch.r, swatch.g, swatch.b, 1.f),
-			swatchRect.x, swatchRect.y, swatchRect.width, swatchRect.height);
-
-		// Column 2 -- the score. A RIGHT edge: `rightX - measuredWidth`, so a column of
-		// two- and three-digit scores stays a column instead of jittering.
-		const FString scoreText = FString::Printf(TEXT("%u"), row.score);
-		float         scoreWidth = 0.f;
-		float         scoreHeight = 0.f;
-		GetTextSize(scoreText, scoreWidth, scoreHeight, font, layout.textScale);
-		DrawText(scoreText, color,
-			layout.originX + layout.scoreRightX - scoreWidth, textY, font, layout.textScale);
-
-		// Column 3 -- the respawn countdown, and ONLY while this fighter is out.
-		// ⛔ GATED ON THE LEVEL, THROUGH THE PURE PREDICATE, never on the countdown being
-		//   non-zero: `ticksUntilRespawn` is stale by construction for a living fighter.
-		if (scoreboardRowDrawsCountdown(row))
-		{
-			// ⚠ THE WORD IS NOT DECORATION. Columns two and three are both right-aligned
-			//   integers, so a bare number here would be indistinguishable from a score
-			//   that had simply moved right. `OUT` says which quantity this is.
-			const FString statusText =
-				FString::Printf(TEXT("OUT %u"), row.ticksUntilRespawn);
-			float statusWidth = 0.f;
-			float statusHeight = 0.f;
-			GetTextSize(statusText, statusWidth, statusHeight, font, layout.textScale);
-			DrawText(statusText, color,
-				layout.originX + layout.statusRightX - statusWidth, textY, font,
-				layout.textScale);
-		}
-	}
+	hudDrawList::HudDrawList list;
+	const HudTextMeasure measure{ *this, list };
+	hudDrawList::appendScoreboard(list, measure, rows, scoreboardVisualizationUImpl::scale(),
+		scoreboardVisualizationUImpl::backgroundAlpha(), static_cast<float>(Canvas->SizeX),
+		static_cast<float>(Canvas->SizeY));
+	drawHudList(list, measure);
 }
 
 // [og-brawler-controls-hud task 4] THE CONTROLS INDICATOR AND LEGEND.
@@ -1334,197 +1346,36 @@ void AOGBrawlerUEHUD::drawControlsHud()
 	}
 #endif
 
-	const dInput::MappingContext&   context = controlsHudUImpl::mappingContext();
-	const std::vector<IndicatorRow> rows    = indicatorRows(context, *input);
-	const std::vector<std::string>  legend  = legendLines(context, *input);
-
-	// The origin stays top-left; every length and the text scale arrive already scaled.
-	const ControlsHudLayout layout =
-		scaledControlsHudLayout(ControlsHudLayout{}, controlsHudUImpl::scale());
-
-	UFont* const font = GEngine->GetSmallFont();
-
-	// ⛔ A FULLY TRANSPARENT BACKDROP IS NOT DRAWN, as on the scoreboard.
-	const float        backgroundAlpha = controlsHudUImpl::backgroundAlpha();
-	const FLinearColor backdropColor(kControlsHudBackdropInk.r, kControlsHudBackdropInk.g,
-		kControlsHudBackdropInk.b, backgroundAlpha);
-
-	// The model's strings are 7-bit ASCII (pinned by the controls-HUD tests).
-	const auto toText = [](const std::string& text) { return FString(ANSI_TO_TCHAR(text.c_str())); };
-	const auto inkColor = [](const ControlsHudInk& ink) { return FLinearColor(ink.r, ink.g, ink.b, 1.f); };
-
-	// ⛔ `layout.textScale` REACHES EVERY DrawText AND EVERY GetTextSize BELOW -- the small
-	//   font is fixed-size, so a measure without it would size the backdrop for tiny text.
-	// The right edge of `text` drawn at `x`, plus the layout's inner padding.
-	const auto paddedRightEdge = [&](const FString& text, float x)
-	{
-		float width = 0.f;
-		float height = 0.f;
-		GetTextSize(text, width, height, font, layout.textScale);
-		return x + width + layout.padding;
-	};
-
-	// --- The indicator: measure every column first, so the backdrop goes under the text.
-	// [og-brawler-controls-hud task 6] Collapsed (help closed, the default) the model leaves
-	// every label and state empty, so only the keys column is measured and drawn and the
-	// backdrop starts from the compact width; expanded it starts from the full panel width.
-	std::vector<FString> keysTexts;
-	std::vector<FString> labelTexts;
-	std::vector<FString> stateTexts;
-	float indicatorRight = layout.originX + indicatorPanelWidth(layout, input->legendOpen);
-	for (const IndicatorRow& row : rows)
-	{
-		keysTexts.push_back(toText(row.keys));
-		labelTexts.push_back(toText(row.label));
-		stateTexts.push_back(toText(row.state));
-		indicatorRight = std::max(indicatorRight, paddedRightEdge(keysTexts.back(), indicatorKeysX(layout)));
-		if (!row.label.empty())
-			indicatorRight = std::max(indicatorRight, paddedRightEdge(labelTexts.back(), indicatorLabelX(layout)));
-		if (!row.state.empty())
-			indicatorRight = std::max(indicatorRight, paddedRightEdge(stateTexts.back(), indicatorStateX(layout)));
-	}
-
-	if (backgroundAlpha > 0.f)
-	{
-		DrawRect(backdropColor, layout.originX, layout.originY,
-			indicatorRight - layout.originX, indicatorHeight(layout, rows.size()));
-	}
-
-	for (std::size_t index = 0u; index < rows.size(); ++index)
-	{
-		const FLinearColor color = inkColor(controlsHudRowInk(rows[index].ink));
-		const float        topY  = indicatorRowTopY(layout, index);
-
-		DrawText(keysTexts[index], color, indicatorKeysX(layout), topY, font, layout.textScale);
-		if (!rows[index].label.empty())
-			DrawText(labelTexts[index], color, indicatorLabelX(layout), topY, font, layout.textScale);
-		if (!rows[index].state.empty())
-			DrawText(stateTexts[index], color, indicatorStateX(layout), topY, font, layout.textScale);
-	}
-
-	// --- The legend, below the indicator, only while it is open (an empty list = closed).
-	if (legend.empty())
-		return;
-
-	std::vector<FString> legendTexts;
-	float legendRight = layout.originX + layout.legendWidth;
-	for (const std::string& line : legend)
-	{
-		legendTexts.push_back(toText(line));
-		if (!line.empty())
-			legendRight = std::max(legendRight, paddedRightEdge(legendTexts.back(), legendTextX(layout)));
-	}
-
-	if (backgroundAlpha > 0.f)
-	{
-		DrawRect(backdropColor, layout.originX, legendTopY(layout, rows.size()),
-			legendRight - layout.originX, legendHeight(layout, legend.size()));
-	}
-
-	// An empty line is the model's section break: it keeps its slot and draws nothing.
-	const FLinearColor legendColor = inkColor(kControlsHudNormalInk);
-	for (std::size_t index = 0u; index < legend.size(); ++index)
-	{
-		if (legend[index].empty())
-			continue;
-		DrawText(legendTexts[index], legendColor, legendTextX(layout),
-			legendLineTopY(layout, rows.size(), index), font, layout.textScale);
-	}
+	hudDrawList::HudDrawList list;
+	const HudTextMeasure measure{ *this, list };
+	hudDrawList::appendControlsHud(list, measure, controlsHudUImpl::mappingContext(), *input, controlsHudUImpl::scale(),
+		controlsHudUImpl::backgroundAlpha());
+	drawHudList(list, measure);
 }
 
 // [og-brawler-uploadtosteam task 12] THE JOIN SCREEN.
-// ⛔ EVERY RECTANGLE, INK AND STRING IS THE PURE HEADER'S. This method turns a placed
-//   layout and the model's state into canvas calls, and decides no geometry of its own
-//   beyond centring a label in the button and sizing the caret from the measured text.
+// ⛔ EVERY RECTANGLE, INK AND STRING IS THE PURE HEADERS'. og-brawler's HudDrawList lays the
+//   model out into a draw list; this method draws it and decides no geometry of its own.
 void AOGBrawlerUEHUD::drawJoinScreen(const brawlerJoinScreen::JoinScreenModel& model)
 {
-	using namespace brawlerJoinScreen;
-
 #if OG_PRESENTATION_RECORDER
 	if (presentationRecorderUImpl::active())
-		recordHudSection(GetWorld(), hudSectionOf(presentationRecord::HudSectionKind::JoinScreen));
+	{
+		presentationRecord::HudSection section = hudSectionOf(presentationRecord::HudSectionKind::JoinScreen);
+		section.scale = joinScreenUImpl::scale();
+		section.joinScreen = presentationRecord::joinScreenViewOf(model, joinScreenUImpl::ownBuildLabel());
+		recordHudSection(GetWorld(), std::move(section));
+	}
 #endif
 
 	if (Canvas == nullptr || GEngine == nullptr)
 		return;
 
-	const auto inkColor = [](const JoinScreenInk& ink) { return FLinearColor(ink.r, ink.g, ink.b, 1.f); };
-
-	const std::vector<JoinListEntry> entries = model.listEntries();
-	const JoinScreenLayout layout = placedJoinScreenLayout(entries.size(), joinScreenUImpl::scale(),
+	hudDrawList::HudDrawList list;
+	const HudTextMeasure measure{ *this, list };
+	hudDrawList::appendJoinScreen(list, measure, model, joinScreenUImpl::ownBuildLabel(), joinScreenUImpl::scale(),
 		static_cast<float>(Canvas->SizeX), static_cast<float>(Canvas->SizeY));
-
-	UFont* const font = GEngine->GetSmallFont();
-	const JoinFocus focus = model.focus();
-	const std::string_view buildLabel = joinScreenUImpl::ownBuildLabel();
-
-	const auto drawLine = [&](const JoinScreenRect& rect, const FString& text, const FLinearColor& color, float textScale)
-	{
-		DrawText(text, color, rect.x + layout.textInsetX, rect.y + layout.textOffsetY, font, textScale);
-	};
-
-	DrawRect(FLinearColor(kJoinScreenBackdropInk.r, kJoinScreenBackdropInk.g, kJoinScreenBackdropInk.b,
-		         kJoinScreenBackdropAlpha),
-		layout.panel.x, layout.panel.y, layout.panel.width, layout.panel.height);
-
-	drawLine(layout.title, joinScreenUImpl::toFString(kJoinScreenTitle), inkColor(kJoinScreenTextInk),
-		layout.titleTextScale);
-	drawLine(layout.buildLabel, joinScreenUImpl::toFString(buildLabelLine(buildLabel)),
-		inkColor(kJoinScreenDimTextInk), layout.scale);
-
-	for (std::size_t row = 0u; row < layout.listRowCount && row < entries.size(); ++row)
-	{
-		const JoinListEntry&  entry   = entries[row];
-		const JoinScreenRect& rect    = layout.listRows[row];
-		const bool            focused = focus.area == JoinFocusArea::List && focus.listIndex == row;
-
-		// A focus bar at the row's left edge, so the focused row reads without colour alone.
-		if (focused)
-			DrawRect(inkColor(kJoinScreenFocusInk), rect.x, rect.y, layout.textInsetX * 0.5f, rect.height);
-
-		const FString label = entry.isThisPc
-			? FString::Printf(TEXT("%s   %s"), *joinScreenUImpl::toFString(entry.label),
-			      *joinScreenUImpl::toFString(entry.address))
-			: joinScreenUImpl::toFString(entry.label);
-		drawLine(rect, label, inkColor(focused ? kJoinScreenFocusInk : kJoinScreenTextInk), layout.scale);
-	}
-
-	const bool fieldFocused = focus.area == JoinFocusArea::Field;
-	DrawRect(inkColor(kJoinScreenFieldInk), layout.field.x, layout.field.y, layout.field.width, layout.field.height);
-	drawLine(layout.field, joinScreenUImpl::toFString(model.field().text()), inkColor(kJoinScreenTextInk),
-		layout.scale);
-
-	if (fieldFocused && model.acceptsInput())
-	{
-		float caretOffset = 0.f;
-		float textHeight  = 0.f;
-		GetTextSize(joinScreenUImpl::toFString(model.field().textBeforeCursor()), caretOffset, textHeight, font,
-			layout.scale);
-		DrawRect(inkColor(kJoinScreenFocusInk),
-			layout.field.x + layout.textInsetX + caretOffset, layout.field.y + layout.textOffsetY,
-			FMath::Max(1.f, layout.scale * 2.f), layout.field.height - 2.f * layout.textOffsetY);
-	}
-
-	const bool buttonFocused = focus.area == JoinFocusArea::JoinButton;
-	DrawRect(inkColor(buttonFocused ? kJoinScreenFocusInk : kJoinScreenFieldInk),
-		layout.joinButton.x, layout.joinButton.y, layout.joinButton.width, layout.joinButton.height);
-	{
-		const FString buttonText = joinScreenUImpl::toFString(kJoinButtonLabel);
-		float textWidth  = 0.f;
-		float textHeight = 0.f;
-		GetTextSize(buttonText, textWidth, textHeight, font, layout.scale);
-		DrawText(buttonText, inkColor(buttonFocused ? kJoinScreenBackdropInk : kJoinScreenTextInk),
-			layout.joinButton.x + (layout.joinButton.width - textWidth) * 0.5f,
-			layout.joinButton.y + layout.textOffsetY, font, layout.scale);
-	}
-
-	const JoinStatusLine status = model.statusLine(buildLabel);
-	const FLinearColor   statusColor = inkColor(joinStatusInk(status.tone));
-	drawLine(layout.statusHeadline, joinScreenUImpl::toFString(status.text.headline), statusColor, layout.scale);
-	drawLine(layout.statusDetail, joinScreenUImpl::toFString(status.text.detail), statusColor, layout.scale);
-
-	drawLine(layout.hint, joinScreenUImpl::toFString(localCoopHintText()), inkColor(kJoinScreenDimTextInk),
-		layout.scale);
+	drawHudList(list, measure);
 }
 
 void AOGBrawlerUEHUD::drawLocalPlayerLimitNotice()
@@ -1560,24 +1411,9 @@ void AOGBrawlerUEHUD::drawLocalPlayerLimitNotice()
 	}
 #endif
 
-	using namespace brawlerJoinScreen;
-
-	// Sized like the join screen (the same scale console variable and 720-pixel reference),
-	// centred horizontally near the top of the screen.
-	const float scale = joinScreenUImpl::scale() * static_cast<float>(Canvas->SizeY) / kJoinScreenReferenceCanvasHeight;
-	UFont* const font = GEngine->GetSmallFont();
-
-	float textWidth  = 0.f;
-	float textHeight = 0.f;
-	GetTextSize(notice.GetValue(), textWidth, textHeight, font, scale);
-
-	const float padding = 8.f * scale;
-	const float x       = (static_cast<float>(Canvas->SizeX) - textWidth) * 0.5f;
-	const float y       = static_cast<float>(Canvas->SizeY) * 0.12f;
-
-	DrawRect(FLinearColor(kJoinScreenBackdropInk.r, kJoinScreenBackdropInk.g, kJoinScreenBackdropInk.b,
-		         kJoinScreenBackdropAlpha),
-		x - padding, y - padding, textWidth + 2.f * padding, textHeight + 2.f * padding);
-	DrawText(notice.GetValue(), FLinearColor(kJoinScreenFocusInk.r, kJoinScreenFocusInk.g, kJoinScreenFocusInk.b, 1.f),
-		x, y, font, scale);
+	hudDrawList::HudDrawList list;
+	const HudTextMeasure measure{ *this, list };
+	hudDrawList::appendLocalPlayerNotice(list, measure, joinScreenUImpl::toUtf8(notice.GetValue()), joinScreenUImpl::scale(),
+		static_cast<float>(Canvas->SizeX), static_cast<float>(Canvas->SizeY));
+	drawHudList(list, measure);
 }
